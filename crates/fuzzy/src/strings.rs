@@ -195,6 +195,15 @@ where
     }
 
     let mut results = segment_results.into_iter().flatten().collect::<Vec<_>>();
+<<<<<<< 03153b9cecc7adf5aee2b6ba07a95d0a3e47de9e
     gpui_util::truncate_to_bottom_n_sorted_by(&mut results, max_results, &|a, b| b.cmp(a));
+=======
+    rank_matches(&mut results, max_results);
+>>>>>>> 1fc9068ec299eec366592e2cd1afcf153ed3369b
     results
+}
+
+#[inline(never)]
+fn rank_matches(results: &mut Vec<StringMatch>, max_results: usize) {
+    gpui_util::truncate_to_bottom_n_sorted_by(results, max_results, &|a, b| b.cmp(a));
 }

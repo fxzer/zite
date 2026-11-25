@@ -450,6 +450,7 @@ impl Item for SoloDiffView {
         self.editor.for_each_project_item(cx, f)
     }
 
+<<<<<<< 03153b9cecc7adf5aee2b6ba07a95d0a3e47de9e
     fn buffer_kind(&self, _: &App) -> ItemBufferKind {
         ItemBufferKind::Singleton
     }
@@ -463,6 +464,10 @@ impl Item for SoloDiffView {
                 let file = buffer.file()?;
                 Some(ProjectPath::from_file(file.as_ref(), cx))
             })
+=======
+    fn active_project_path(&self, cx: &App) -> Option<ProjectPath> {
+        self.editor.read(cx).active_project_path(cx)
+>>>>>>> 1fc9068ec299eec366592e2cd1afcf153ed3369b
     }
 
     fn set_nav_history(

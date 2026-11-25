@@ -1,6 +1,12 @@
 use editor::{Editor, EditorElement, EditorStyle, MultiBufferOffset, ToOffset};
+<<<<<<< 03153b9cecc7adf5aee2b6ba07a95d0a3e47de9e
 use gpui::{Action, App, Entity, FocusHandle, Hsla, IntoElement, TextStyle};
 use i18n::t;
+=======
+use gpui::{
+    Action, App, ClickEvent, Context, Entity, FocusHandle, Hsla, IntoElement, TextStyle, Window,
+};
+>>>>>>> 1fc9068ec299eec366592e2cd1afcf153ed3369b
 use settings::Settings;
 use theme_settings::ThemeSettings;
 use ui::{IconButton, IconButtonShape};
@@ -38,31 +44,38 @@ pub(super) enum ActionButtonState {
     Toggled,
 }
 
-pub(super) fn render_action_button(
+pub(super) fn render_local_action_button<T: 'static, A: Action>(
     id_prefix: &'static str,
     icon: ui::IconName,
     button_state: Option<ActionButtonState>,
     tooltip: &'static str,
-    action: &'static dyn Action,
+    action: &'static A,
     focus_handle: FocusHandle,
+    cx: &Context<T>,
+    handler: fn(&mut T, &A, &mut Window, &mut Context<T>),
 ) -> impl IntoElement {
     IconButton::new(
         SharedString::from(format!("{id_prefix}-{}", action.name())),
         icon,
     )
     .shape(IconButtonShape::Square)
-    .on_click({
+    .on_click(cx.listener({
         let focus_handle = focus_handle.clone();
-        move |_, window, cx| {
+        move |this, _: &ClickEvent, window, cx| {
             if !focus_handle.is_focused(window) {
                 window.focus(&focus_handle, cx);
             }
-            window.dispatch_action(action.boxed_clone(), cx);
+            handler(this, action, window, cx);
         }
+<<<<<<< 03153b9cecc7adf5aee2b6ba07a95d0a3e47de9e
     })
     .tooltip(move |_window, cx| {
         Tooltip::for_action_in(i18n::translate(tooltip), action, &focus_handle, cx)
     })
+=======
+    }))
+    .tooltip(move |_window, cx| Tooltip::for_action_in(tooltip, action, &focus_handle, cx))
+>>>>>>> 1fc9068ec299eec366592e2cd1afcf153ed3369b
     .when_some(button_state, |this, state| match state {
         ActionButtonState::Toggled => this.toggle_state(true),
         ActionButtonState::Disabled => this.disabled(true),
