@@ -1163,10 +1163,10 @@ mod tests {
             font_id: FontId(1),
         }];
 
-        let cold_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
+        let cold_cache = LineLayoutCache::new(Arc::new(crate::NoopTextSystem::new()));
         let cold = cold_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
 
-        let warm_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
+        let warm_cache = LineLayoutCache::new(Arc::new(crate::NoopTextSystem::new()));
         warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(-px(0.)), None);
         let warm = warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
 
