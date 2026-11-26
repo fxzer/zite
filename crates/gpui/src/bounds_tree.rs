@@ -1,6 +1,6 @@
 use crate::{Bounds, Half};
 use std::{
-    cmp,
+    cmp::{self, Ordering},
     fmt::Debug,
     ops::{Add, Sub},
     ptr::NonNull,
@@ -41,11 +41,90 @@ where
     U: Clone + Debug + Default + PartialEq,
 {
     /// Bounding box containing this node and all descendants.
-    bounds: Bounds<U>,
+    bounds: NodeBounds<U>,
     /// Maximum ordering value in this subtree.
     max_order: u32,
     /// Node-specific data.
     kind: NodeKind,
+}
+
+/// Bounds stored as corners.
+///
+/// Storing a union as an origin and size would round its far corner, which
+/// could then fall short of a child's. The corners are also not reordered for
+/// negative sizes, so `intersects` agrees with [`Bounds::intersects`] for every
+/// input.
+#[derive(Debug, Clone)]
+struct NodeBounds<U> {
+    min_x: U,
+    min_y: U,
+    max_x: U,
+    max_y: U,
+}
+
+impl<U> NodeBounds<U>
+where
+    U: Clone + Debug + Default + PartialEq + PartialOrd + Add<U, Output = U> + Sub<Output = U>,
+{
+    fn from_bounds(bounds: &Bounds<U>) -> Self {
+        Self {
+            min_x: bounds.origin.x.clone(),
+            min_y: bounds.origin.y.clone(),
+            max_x: bounds.origin.x.clone() + bounds.size.width.clone(),
+            max_y: bounds.origin.y.clone() + bounds.size.height.clone(),
+        }
+    }
+
+    fn intersects(&self, other: &Self) -> bool {
+        self.min_x < other.max_x
+            && self.max_x > other.min_x
+            && self.min_y < other.max_y
+            && self.max_y > other.min_y
+    }
+
+    fn union(&self, other: &Self) -> Self {
+        Self {
+            min_x: min_value(self.min_x.clone(), other.min_x.clone()),
+            min_y: min_value(self.min_y.clone(), other.min_y.clone()),
+            max_x: max_value(self.max_x.clone(), other.max_x.clone()),
+            max_y: max_value(self.max_y.clone(), other.max_y.clone()),
+        }
+    }
+
+    fn half_perimeter(&self) -> U {
+        (self.max_x.clone() - self.min_x.clone()) + (self.max_y.clone() - self.min_y.clone())
+    }
+}
+
+/// A bounds with an unordered coordinate (such as an `f32` NaN) never intersects
+/// anything, so unions skip such coordinates rather than letting them spread into
+/// the bounds of every ancestor.
+fn min_value<U: PartialOrd>(a: U, b: U) -> U {
+    match a.partial_cmp(&b) {
+        Some(Ordering::Greater) => b,
+        Some(_) => a,
+        None => {
+            if a.partial_cmp(&a).is_some() {
+                a
+            } else {
+                b
+            }
+        }
+    }
+}
+
+fn max_value<U: PartialOrd>(a: U, b: U) -> U {
+    match a.partial_cmp(&b) {
+        Some(Ordering::Less) => b,
+        Some(_) => a,
+        None => {
+            if a.partial_cmp(&a).is_some() {
+                a
+            } else {
+                b
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -118,6 +197,7 @@ where
     /// The ordering is one greater than the maximum ordering of any
     /// existing bounds that intersect with the new bounds.
     pub fn insert(&mut self, new_bounds: Bounds<U>) -> u32 {
+        let new_bounds = NodeBounds::from_bounds(&new_bounds);
         // Find maximum ordering among intersecting bounds
         let max_intersecting = self.find_max_ordering(&new_bounds);
         let ordering = max_intersecting + 1;
@@ -136,7 +216,7 @@ where
     }
 
     /// Finds the maximum ordering among all bounds that intersect with the query.
-    fn find_max_ordering(&mut self, query: &Bounds<U>) -> u32 {
+    fn find_max_ordering(&mut self, query: &NodeBounds<U>) -> u32 {
         let Some(root_idx) = self.root else {
             return 0;
         };
@@ -194,7 +274,7 @@ where
 
     /// Inserts a leaf node with the given bounds and ordering.
     /// Returns the index of the new leaf.
-    fn insert_leaf(&mut self, bounds: Bounds<U>, order: u32) -> usize {
+    fn insert_leaf(&mut self, bounds: NodeBounds<U>, order: u32) -> usize {
         let new_leaf_idx = self.nodes.len();
         self.nodes.push(Node {
             bounds: bounds.clone(),
