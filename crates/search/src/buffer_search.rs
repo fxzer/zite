@@ -486,7 +486,9 @@ impl Render for BufferSearchBar {
             }))
             .when(replacement, |this| {
                 this.on_action(cx.listener(Self::toggle_replace))
-                    .on_action(cx.listener(Self::replace_next))
+            })
+            .when(should_show_replace_input, |this| {
+                this.on_action(cx.listener(Self::replace_next))
                     .on_action(cx.listener(Self::replace_all))
             })
             .when(case, |this| {
@@ -665,6 +667,32 @@ impl BufferSearchBar {
                 cx.propagate();
             }
         }));
+        registrar.register_handler(ForDeployed(|this, action: &ReplaceNext, window, cx| {
+            if this.supported_options(cx).replacement
+                && this.replace_enabled
+                && this
+                    .active_searchable_item
+                    .as_ref()
+                    .is_some_and(|item| item.item_focus_handle(cx).contains_focused(window, cx))
+            {
+                this.replace_next(action, window, cx);
+            } else {
+                cx.propagate();
+            }
+        }));
+        registrar.register_handler(ForDeployed(|this, action: &ReplaceAll, window, cx| {
+            if this.supported_options(cx).replacement
+                && this.replace_enabled
+                && this
+                    .active_searchable_item
+                    .as_ref()
+                    .is_some_and(|item| item.item_focus_handle(cx).contains_focused(window, cx))
+            {
+                this.replace_all(action, window, cx);
+            } else {
+                cx.propagate();
+            }
+        }));
         registrar.register_handler(WithResultsOrExternalQuery(
             |this, action: &SelectNextMatch, window, cx| {
                 if this.supported_options(cx).find_in_results {
@@ -742,13 +770,18 @@ impl BufferSearchBar {
     ) -> Self {
         let query_editor = cx.new(|cx| {
             let mut editor = Editor::auto_height(1, 4, window, cx);
+            editor.set_offset_content(false, cx);
             editor.set_use_autoclose(false);
             editor.set_use_selection_highlight(false);
             editor
         });
         cx.subscribe_in(&query_editor, window, Self::on_query_editor_event)
             .detach();
-        let replacement_editor = cx.new(|cx| Editor::auto_height(1, 4, window, cx));
+        let replacement_editor = cx.new(|cx| {
+            let mut editor = Editor::auto_height(1, 4, window, cx);
+            editor.set_offset_content(false, cx);
+            editor
+        });
         cx.subscribe(&replacement_editor, Self::on_replacement_editor_event)
             .detach();
 
