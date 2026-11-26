@@ -1454,9 +1454,7 @@ impl FileFinderDelegate {
                     project_path_for_search_match(&self.project, &path_match.0, cx)
                         == opened.project
                 }
-                Some(Match::Absolute(..) | Match::Channel { .. } | Match::CreateNew(..)) | None => {
-                    false
-                }
+                Some(Match::CreateNew(..)) | None => false,
             }
         {
             let elements_after_first = self.matches.len() - 1;
