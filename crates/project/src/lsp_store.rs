@@ -94,8 +94,8 @@ use language::{
     row_chunk::RowChunk,
 };
 use lsp::{
-    AdapterServerCapabilities, CodeActionKind, CompletionContext, DEFAULT_LSP_REQUEST_TIMEOUT,
-    DiagnosticServerCapabilities, DiagnosticSeverity, DiagnosticTag,
+    AdapterServerCapabilities, CodeActionKind, CompletionContext, CompletionTriggerKind,
+    DEFAULT_LSP_REQUEST_TIMEOUT, DiagnosticServerCapabilities, DiagnosticSeverity, DiagnosticTag,
     DidChangeWatchedFilesRegistrationOptions, Edit, FileOperationFilter, FileOperationPatternKind,
     FileOperationRegistrationOptions, FileRename, FileSystemWatcher, LanguageServer,
     LanguageServerBinary, LanguageServerBinaryOptions, LanguageServerId, LanguageServerName,
@@ -4856,6 +4856,9 @@ impl LspStore {
                     }
                 }
             }
+            BufferStoreEvent::BufferDropped(buffer_id) => {
+                self.cleanup_buffer_lsp_data(*buffer_id);
+            }
             _ => {}
         }
     }
@@ -5114,8 +5117,7 @@ impl LspStore {
                         *refcount
                     };
                     if refcount == 0 {
-                        lsp_store.lsp_data.remove(&buffer_id);
-                        lsp_store.buffer_reload_tasks.remove(&buffer_id);
+                        lsp_store.cleanup_buffer_lsp_data(buffer_id);
                         let local = lsp_store.as_local_mut().unwrap();
                         local.registered_buffers.remove(&buffer_id);
 
@@ -7326,6 +7328,11 @@ impl LspStore {
                 this.update(cx, |lsp_store, cx| {
                     for server_id in server_ids {
                         let lsp_adapter = lsp_store.language_server_adapter_for_id(server_id);
+                        let context = Self::completion_context_for_server(
+                            buffer.read(cx),
+                            server_id,
+                            context.clone(),
+                        );
                         let lsp_timeout = lsp_timeout
                             .map(|lsp_timeout| cx.background_executor().timer(lsp_timeout));
                         let mut timeout = cx.background_spawn(async move {
@@ -7342,7 +7349,7 @@ impl LspStore {
                             LanguageServerToQuery::Other(server_id),
                             GetCompletions {
                                 position,
-                                context: context.clone(),
+                                context,
                                 server_id: Some(server_id),
                             },
                             cx,
@@ -7387,6 +7394,25 @@ impl LspStore {
         } else {
             Task::ready(Err(anyhow!("No upstream client or local language server")))
         }
+    }
+
+    fn completion_context_for_server(
+        buffer: &Buffer,
+        server_id: LanguageServerId,
+        mut context: CompletionContext,
+    ) -> CompletionContext {
+        if context.trigger_kind != CompletionTriggerKind::TRIGGER_CHARACTER {
+            return context;
+        }
+        let is_trigger = buffer
+            .completion_triggers_for_server(server_id)
+            .zip(context.trigger_character.as_ref())
+            .is_some_and(|(triggers, trigger)| triggers.contains(trigger));
+        if !is_trigger {
+            context.trigger_kind = CompletionTriggerKind::INVOKED;
+            context.trigger_character = None;
+        }
+        context
     }
 
     pub fn resolve_completions(
@@ -13315,6 +13341,11 @@ impl LspStore {
                 buffer_servers.remove(&for_server);
             }
         }
+    }
+
+    fn cleanup_buffer_lsp_data(&mut self, buffer_id: BufferId) {
+        self.lsp_data.remove(&buffer_id);
+        self.buffer_reload_tasks.remove(&buffer_id);
     }
 
     pub fn result_id_for_buffer_pull(
