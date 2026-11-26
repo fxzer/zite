@@ -2358,7 +2358,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_cell_style_caches_contrast_per_color_pair(cx: &mut TestAppContext) {
+    fn test_cell_style_caches_contrast_per_color_pair(cx: &mut gpui::TestAppContext) {
         use terminal::{Color, NamedColor};
 
         cx.update(|cx| {
@@ -2967,10 +2967,9 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_layout_grid_draws_tab_cells_as_spaces(cx: &mut TestAppContext) {
+    async fn test_layout_grid_draws_tab_cells_as_spaces(cx: &mut gpui::TestAppContext) {
         let (project, _, window) = crate::tests::init_test_with_window(cx).await;
-        let (_, terminal, _) =
-            crate::tests::add_display_only_terminal(&project, window, true, true, cx);
+        let (_, terminal, _) = crate::tests::add_display_only_terminal(&project, window, true, cx);
         let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
         terminal.update(&mut cx, |terminal, cx| {
             terminal.write_output(b" ab\r\t\n\x1b[41m ab\x1b[0m\r\t", cx);
