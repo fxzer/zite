@@ -3,7 +3,6 @@
 mod adapter_schema;
 mod debug_format;
 mod serde_helpers;
-pub mod static_source;
 mod task_template;
 mod vscode_debug_format;
 mod vscode_format;

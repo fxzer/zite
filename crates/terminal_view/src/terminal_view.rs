@@ -1631,9 +1631,9 @@ impl Item for TerminalView {
 
                 let workspace = workspace.downgrade();
                 let terminal_panel = terminal_panel.downgrade();
-                // Defer the split operation to avoid re-entrancy panic.
-                // The pane may be the one currently being updated, so we cannot
-                // call mark_positions (via split) synchronously.
+                // Defer the split and move to avoid a re-entrancy panic: the pane
+                // may be the one currently being updated, and moving the item
+                // updates it.
                 window
                     .spawn(cx, async move |cx| {
                         cx.update(|window, cx| {
@@ -1646,7 +1646,6 @@ impl Item for TerminalView {
                                     &this_pane,
                                     &new_pane,
                                     split_direction,
-                                    cx,
                                 );
                                 anyhow::Ok(new_pane)
                             }) else {

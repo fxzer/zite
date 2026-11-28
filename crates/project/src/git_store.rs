@@ -1173,9 +1173,7 @@ impl GitStore {
 
         _subscriptions.push(cx.observe_global::<SettingsStore>(|this, cx| {
             let setting = ProjectSettings::get_global(cx).git.diff_base;
-            if setting != this.diff_base {
-                this.set_diff_base(setting, cx);
-            }
+            this.set_diff_base(setting, cx);
             this.activate_parked_repositories_where_parking_disabled(cx);
         }));
 
@@ -2188,11 +2186,6 @@ impl GitStore {
         diff_state.read(cx).unstaged_diff.as_ref()?.upgrade()
     }
 
-    pub fn get_staged_diff(&self, buffer_id: BufferId, cx: &App) -> Option<Entity<BufferDiff>> {
-        let diff_state = self.diffs.get(&buffer_id)?;
-        diff_state.read(cx).staged_diff()
-    }
-
     pub fn get_uncommitted_diff(
         &self,
         buffer_id: BufferId,
@@ -2200,16 +2193,6 @@ impl GitStore {
     ) -> Option<Entity<BufferDiff>> {
         let diff_state = self.diffs.get(&buffer_id)?;
         diff_state.read(cx).uncommitted_diff.as_ref()?.upgrade()
-    }
-
-    pub fn get_diff_since_oid(
-        &self,
-        buffer_id: BufferId,
-        oid: Option<git::Oid>,
-        cx: &App,
-    ) -> Option<Entity<BufferDiff>> {
-        let diff_state = self.diffs.get(&buffer_id)?;
-        diff_state.read(cx).oid_diff(oid)
     }
 
     /// Whether this buffer's index text is known to match its committed text
@@ -5537,7 +5520,7 @@ impl BufferGitState {
     fn buffer_language_changed(&mut self, buffer: Entity<Buffer>, cx: &mut Context<Self>) {
         self.language = buffer.read(cx).language().cloned();
         self.language_changed = true;
-        let _ = self.recalculate_diffs(buffer.read(cx).text_snapshot(), cx);
+        self.recalculate_diffs(buffer.read(cx).text_snapshot(), cx);
     }
 
     fn reparse_conflict_markers(
@@ -6317,8 +6300,8 @@ impl RepositorySnapshot {
         let mut updated_statuses: Vec<proto::StatusEntry> = Vec::new();
         let mut removed_statuses: Vec<String> = Vec::new();
 
-        let mut new_statuses = self.statuses_by_path.iter().peekable();
-        let mut old_statuses = old.statuses_by_path.iter().peekable();
+        let mut new_statuses = self.statuses_by_path.iter();
+        let mut old_statuses = old.statuses_by_path.iter();
 
         let mut current_new_entry = new_statuses.next();
         let mut current_old_entry = old_statuses.next();

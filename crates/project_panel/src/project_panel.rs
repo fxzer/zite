@@ -1957,7 +1957,7 @@ impl ProjectPanel {
                         already_exists = true;
                     }
                 } else {
-                    let new_path = if let Some(parent) = entry.path.clone().parent() {
+                    let new_path = if let Some(parent) = entry.path.parent() {
                         parent.join(&filename)
                     } else {
                         filename.to_owned()
@@ -3876,9 +3876,7 @@ impl ProjectPanel {
 
                         // Create parent directories if needed
                         if let Some(parent) = destination_path.parent() {
-                            if !parent.exists() {
-                                fs.create_dir(parent).await.log_err();
-                            }
+                            fs.create_dir(parent).await.log_err();
                         }
 
                         let download_task = this.update(cx, |this, cx| {

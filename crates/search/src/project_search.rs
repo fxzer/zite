@@ -3255,7 +3255,7 @@ impl Render for ProjectSearchBar {
                 Tooltip::for_action_in(
                     tooltip_label.clone(),
                     &ToggleAllSearchResults,
-                    &query_focus.clone(),
+                    &query_focus,
                     cx,
                 )
             })

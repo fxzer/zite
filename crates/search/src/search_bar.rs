@@ -54,9 +54,7 @@ pub(super) fn render_action_button(
     .on_click({
         let focus_handle = focus_handle.clone();
         move |_, window, cx| {
-            if !focus_handle.is_focused(window) {
-                window.focus(&focus_handle, cx);
-            }
+            window.focus(&focus_handle, cx);
             window.dispatch_action(action.boxed_clone(), cx);
         }
     })
