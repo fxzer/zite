@@ -4171,6 +4171,7 @@ dependencies = [
  "ui",
  "ui_input",
  "unindent",
+ "url",
  "util",
  "watch",
  "workspace",
@@ -7527,6 +7528,7 @@ dependencies = [
 name = "open_path_prompt"
 version = "0.1.0"
 dependencies = [
+ "clock",
  "editor",
  "file_icons",
  "futures",
@@ -7535,6 +7537,7 @@ dependencies = [
  "i18n",
  "picker",
  "project",
+ "rpc",
  "serde",
  "serde_json",
  "settings",
@@ -11346,11 +11349,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "collections",
- "futures",
  "gpui",
  "hex",
  "log",
- "parking_lot",
  "pretty_assertions",
  "proto",
  "schemars",
@@ -15488,7 +15489,7 @@ dependencies = [
 
 [[package]]
 name = "zite"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "activity_indicator",
  "anyhow",
