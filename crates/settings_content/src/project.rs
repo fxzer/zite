@@ -456,7 +456,7 @@ pub struct GitSettings {
     /// project's directory name is automatically appended so that
     /// sibling repos don't collide. For example, with the default
     /// `"../worktrees"` and a project at `~/code/zite`, worktrees are
-    /// created under `~/code/worktrees/zite/.
+    /// created under `~/code/worktrees/zite/`.
     ///
     /// When the resolved directory is inside the project root, no
     /// extra component is added (it's already project-scoped).
