@@ -335,7 +335,7 @@ pub(crate) unsafe fn platform_input_from_native(
     }
 }
 
-unsafe fn parse_keystroke(native_event: id) -> Keystroke {
+pub(super) unsafe fn parse_keystroke(native_event: id) -> Keystroke {
     unsafe {
         use cocoa::appkit::*;
 

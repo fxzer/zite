@@ -10,6 +10,7 @@ mod display_link;
 mod events;
 mod keyboard;
 mod pasteboard;
+mod quick_look;
 mod system_notifications;
 
 use gpui_apple::metal_renderer as renderer;
