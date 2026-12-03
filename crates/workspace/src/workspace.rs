@@ -156,7 +156,7 @@ pub use workspace_settings::{
     FocusFollowsMouse, RestoreOnStartupBehavior, StatusBarSettings, TabBarSettings,
     WorkspaceSettings, closing_last_window_quits_app, observe_accessible_mode,
 };
-use zite_actions::{Spawn, theme::ToggleMode};
+use zite_actions::{Spawn, auto_update::Check, theme::ToggleMode};
 
 use crate::{dock::PanelSizeState, item::ItemBufferKind, notifications::NotificationId};
 use crate::{
@@ -165,6 +165,7 @@ use crate::{
         model::{SerializedItem, SerializedPane, SerializedPaneGroup},
     },
     security_modal::SecurityModal,
+    workspace_error::{ErrorAction, ErrorSeverity, WorkspaceError},
 };
 
 pub const SERIALIZATION_THROTTLE_TIME: Duration = Duration::from_millis(200);
@@ -7739,25 +7740,41 @@ fn notify_if_database_failed(window: WindowHandle<MultiWorkspace>, cx: &mut Asyn
         .update(cx, |multi_workspace, _, cx| {
             let workspace = multi_workspace.workspace().clone();
             workspace.update(cx, |workspace, cx| {
-                if (*db::ALL_FILE_DB_FAILED).load(std::sync::atomic::Ordering::Acquire) {
-                    struct DatabaseFailedNotification;
-
-                    workspace.show_notification(
-                        NotificationId::unique::<DatabaseFailedNotification>(),
-                        cx,
-                        |cx| {
-                            cx.new(|cx| {
-                                MessageNotification::new(
-                                    t!("Failed to load the database file."),
-                                    cx,
-                                )
-                            })
-                        },
-                    );
+                if let Some(failure) = db::file_db_failure() {
+                    workspace.show_error(failure, cx);
                 }
             });
         })
         .log_err();
+}
+
+impl WorkspaceError for db::FileDbFailure {
+    fn primary_message(&self) -> SharedString {
+        match self {
+            Self::NewerVersion => t!("A newer version of Zite changed the database."),
+            Self::Other => t!("Failed to load the database file."),
+        }
+    }
+
+    fn secondary_message(&self) -> Option<SharedString> {
+        match self {
+            Self::NewerVersion => Some(t!(
+                "Update Zite to restore your workspace; until then, nothing is saved."
+            )),
+            Self::Other => None,
+        }
+    }
+
+    fn primary_action(&self) -> ErrorAction {
+        match self {
+            Self::NewerVersion => ErrorAction::new(t!("Check for Updates"), Check),
+            Self::Other => ErrorAction::dismiss(),
+        }
+    }
+
+    fn severity(&self) -> ErrorSeverity {
+        ErrorSeverity::Critical
+    }
 }
 
 fn px_with_ui_font_fallback(val: u32, cx: &Context<Workspace>) -> Pixels {

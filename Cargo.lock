@@ -781,6 +781,7 @@ dependencies = [
  "util",
  "which",
  "workspace",
+ "zite_actions",
  "zlog",
 ]
 
@@ -10883,6 +10884,7 @@ dependencies = [
  "parking_lot",
  "pollster 0.4.0",
  "sqlformat",
+ "thiserror 2.0.17",
  "thread_local",
  "util",
  "uuid",

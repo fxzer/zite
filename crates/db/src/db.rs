@@ -17,7 +17,7 @@ pub use release_channel::RELEASE_CHANNEL;
 use release_channel::ReleaseChannel;
 use sqlez::connection::SqliteError;
 use sqlez::domain::Migrator;
-use sqlez::migrations::MigrationChangedError;
+use sqlez::migrations::{MigrationChangedError, UnknownMigrationsError};
 use sqlez::thread_safe_connection::ThreadSafeConnection;
 use sqlez_macros::sql;
 use std::fs::create_dir_all;
@@ -140,7 +140,27 @@ const FALLBACK_DB_NAME: &str = "FALLBACK_MEMORY_DB";
 
 const DB_FILE_NAME: &str = "db.sqlite";
 
-pub static ALL_FILE_DB_FAILED: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(false));
+static ALL_FILE_DB_FAILED: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(false));
+
+static FILE_DB_MIGRATED_BY_NEWER_VERSION: AtomicBool = AtomicBool::new(false);
+
+/// Why a database file wasn't loaded and an in-memory database replaced it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileDbFailure {
+    /// A newer version of the app migrated the release channel's database.
+    NewerVersion,
+    Other,
+}
+
+pub fn file_db_failure() -> Option<FileDbFailure> {
+    if FILE_DB_MIGRATED_BY_NEWER_VERSION.load(Ordering::Acquire) {
+        Some(FileDbFailure::NewerVersion)
+    } else if ALL_FILE_DB_FAILED.load(Ordering::Acquire) {
+        Some(FileDbFailure::Other)
+    } else {
+        None
+    }
+}
 
 /// Serializes opening on-disk databases so two openers cannot both move a broken
 /// database aside, which would move the fresh replacement created by the first.
@@ -149,6 +169,11 @@ static DB_OPEN_LOCK: futures::lock::Mutex<()> = futures::lock::Mutex::new(());
 /// A type that can be used as a database scope for path construction.
 pub trait DbScope {
     fn scope_name(&self) -> &str;
+
+    /// Whether all release channels share this scope's database.
+    fn is_shared(&self) -> bool {
+        false
+    }
 }
 
 impl DbScope for ReleaseChannel {
@@ -163,6 +188,10 @@ pub struct GlobalDbScope;
 impl DbScope for GlobalDbScope {
     fn scope_name(&self) -> &str {
         "global"
+    }
+
+    fn is_shared(&self) -> bool {
+        true
     }
 }
 
@@ -187,9 +216,10 @@ pub async fn open_db<M: Migrator + 'static>(
         return open_fallback_db::<M>().await;
     }
 
+    let shared = scope.is_shared();
     let db_path = db_path(db_dir, scope);
 
-    if let Some(connection) = open_or_recreate_main_db::<M>(&db_path).await {
+    if let Some(connection) = open_or_recreate_main_db::<M>(&db_path, shared).await {
         return connection;
     }
 
@@ -200,7 +230,10 @@ pub async fn open_db<M: Migrator + 'static>(
     open_fallback_db::<M>().await
 }
 
-async fn open_or_recreate_main_db<M: Migrator>(db_path: &Path) -> Option<ThreadSafeConnection> {
+async fn open_or_recreate_main_db<M: Migrator>(
+    db_path: &Path,
+    shared: bool,
+) -> Option<ThreadSafeConnection> {
     let _open_guard = DB_OPEN_LOCK.lock().await;
 
     if let Some(parent) = db_path.parent() {
@@ -213,6 +246,10 @@ async fn open_or_recreate_main_db<M: Migrator>(db_path: &Path) -> Option<ThreadS
         Ok(connection) => return Some(connection),
         Err(error) => error,
     };
+
+    if !shared && open_error.is::<UnknownMigrationsError>() {
+        FILE_DB_MIGRATED_BY_NEWER_VERSION.store(true, Ordering::Release);
+    }
 
     // Transient failures such as a lock held by another process must not move a
     // healthy database aside; only an unreadable file or an unusable schema does.
@@ -416,10 +453,11 @@ where
 mod tests {
     use std::thread;
 
+    use release_channel::ReleaseChannel;
     use sqlez::domain::Domain;
     use sqlez_macros::sql;
 
-    use crate::{db_path, open_db, open_or_recreate_main_db};
+    use crate::{FileDbFailure, GlobalDbScope, db_path, file_db_failure, open_db, open_or_recreate_main_db};
 
     // Test bad migration panics
     #[gpui::test]
@@ -463,7 +501,7 @@ mod tests {
             .tempdir()
             .unwrap();
         let db_path = db_path(tempdir.path(), release_channel::ReleaseChannel::Dev);
-        assert!(open_or_recreate_main_db::<BadDB>(&db_path).await.is_none());
+        assert!(open_or_recreate_main_db::<BadDB>(&db_path, false).await.is_none());
         assert!(db_path.exists());
         let backups: Vec<_> = std::fs::read_dir(db_path.parent().unwrap())
             .unwrap()
@@ -508,6 +546,47 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[gpui::test]
+    async fn test_db_migrated_by_newer_version(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+
+        enum NewerDB {}
+
+        impl Domain for NewerDB {
+            const NAME: &str = "newer_version_tests";
+            const MIGRATIONS: &[&str] = &[
+                sql!(CREATE TABLE newer(value);),
+                sql!(ALTER TABLE newer RENAME COLUMN value TO renamed;),
+            ];
+        }
+
+        enum OlderDB {}
+
+        impl Domain for OlderDB {
+            const NAME: &str = "newer_version_tests";
+            const MIGRATIONS: &[&str] = &[sql!(CREATE TABLE newer(value);)];
+        }
+
+        let tempdir = tempfile::Builder::new()
+            .prefix("DbTests")
+            .tempdir()
+            .unwrap();
+        let newer_db = open_db::<NewerDB>(tempdir.path(), GlobalDbScope).await;
+        assert!(newer_db.persistent());
+        let older_db = open_db::<OlderDB>(tempdir.path(), GlobalDbScope).await;
+        assert!(!older_db.persistent());
+        assert_eq!(file_db_failure(), Some(FileDbFailure::Other));
+
+        let newer_db = open_db::<NewerDB>(tempdir.path(), ReleaseChannel::Dev).await;
+        assert!(newer_db.persistent());
+        let older_db = open_db::<OlderDB>(tempdir.path(), ReleaseChannel::Dev).await;
+        assert!(!older_db.persistent());
+        assert_eq!(file_db_failure(), Some(FileDbFailure::NewerVersion));
+
+        let newer_db = open_db::<NewerDB>(tempdir.path(), ReleaseChannel::Dev).await;
+        assert!(newer_db.persistent());
     }
 
     /// Test that DB exists but corrupted (causing recreate)

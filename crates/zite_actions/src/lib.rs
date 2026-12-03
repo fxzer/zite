@@ -393,6 +393,18 @@ pub mod project_panel {
         ]
     );
 }
+
+pub mod auto_update {
+    use gpui::actions;
+
+    actions!(
+        auto_update,
+        [
+            /// Checks for available updates.
+            Check,
+        ]
+    );
+}
 pub mod theme {
     use gpui::actions;
 
