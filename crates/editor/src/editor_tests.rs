@@ -16473,6 +16473,53 @@ async fn test_snippet_indentation(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn test_completion_ranks_case_matching_snippets_first(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let mut cx = EditorTestContext::new(cx).await;
+    cx.update_editor(|editor, _, cx| {
+        editor
+            .project()
+            .expect("editor has a project")
+            .update(cx, |project, cx| {
+                project.snippets().update(cx, |snippets, _cx| {
+                    snippets.add_snippet_for_test(
+                        None,
+                        PathBuf::from("test_snippets.json"),
+                        [r"\A", r"\a", r"\Abc", r"\abc", r"\other"]
+                            .into_iter()
+                            .map(|prefix| {
+                                Arc::new(project::snippet_provider::Snippet {
+                                    prefix: vec![prefix.to_string()],
+                                    body: "replacement".to_string(),
+                                    description: None,
+                                    name: prefix.to_string(),
+                                })
+                            })
+                            .collect(),
+                    );
+                });
+            });
+    });
+
+    cx.set_state(r"\aˇ");
+    cx.update_editor(|editor, window, cx| {
+        editor.show_completions(&ShowCompletions, window, cx);
+    });
+    cx.run_until_parked();
+
+    cx.update_editor(|editor, _, _| {
+        let context_menu = editor.context_menu.borrow();
+        let Some(CodeContextMenu::Completions(menu)) = context_menu.as_ref() else {
+            panic!("expected a completion menu");
+        };
+        assert_eq!(
+            completion_menu_entries(menu),
+            [r"\a", r"\abc", r"\A", r"\Abc"]
+        );
+    });
+}
+
+#[gpui::test]
 async fn test_snippet_with_multi_word_prefix(cx: &mut TestAppContext) {
     init_test(cx, |_| {});
 
@@ -31362,6 +31409,64 @@ async fn test_goto_definition_no_fallback(cx: &mut TestAppContext) {
             "After unsuccessful fallback, no other editor should have been opened"
         );
     });
+}
+
+#[gpui::test]
+async fn test_goto_definition_queries_symbol_under_selection(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let mut cx = EditorLspTestContext::new_rust(
+        lsp::ServerCapabilities {
+            definition_provider: Some(lsp::OneOf::Left(true)),
+            ..lsp::ServerCapabilities::default()
+        },
+        cx,
+    )
+    .await;
+
+    let cases = [
+        ("fn f() { ˇfirst + second; }", 9),
+        ("fn f() { «firstˇ» + second; }", 13),
+        ("fn f() { «ˇfirst» + second; }", 9),
+        ("fn f() { «first + sˇ»econd; }", 17),
+        ("fn f() { «ˇfirst + s»econd; }", 9),
+    ];
+    for (state, expected_column) in cases {
+        cx.set_state(state);
+        let expected_position = lsp::Position::new(0, expected_column);
+        let mut definition_requests = cx
+            .lsp
+            .set_request_handler::<lsp::request::GotoDefinition, _, _>(
+                move |params, _| async move {
+                    assert_eq!(
+                        params.text_document_position_params.position, expected_position,
+                        "wrong query position for {state:?}"
+                    );
+                    Ok(None)
+                },
+            );
+
+        cx.update_editor(|editor, window, cx| {
+            editor.go_to_definition(&GoToDefinition::default(), window, cx)
+        })
+        .await
+        .expect("go to definition failed");
+        definition_requests
+            .next()
+            .await
+            .expect("go to definition should query the server");
+
+        cx.update_editor(|editor, _, cx| {
+            editor
+                .definition_locations_of_kind(GotoDefinitionKind::Symbol, cx)
+                .expect("picker should query definitions")
+        })
+        .await
+        .expect("picker definition query failed");
+        definition_requests
+            .next()
+            .await
+            .expect("picker should query the server");
+    }
 }
 
 #[gpui::test]

@@ -21,6 +21,15 @@
       (assignment
         right: (string
           (string_content) @injection.content))))
+  ; first string variable in a block
+  ((comment) @_comment
+    .
+    (block
+      .
+      (expression_statement
+        (assignment
+          right: (string
+            (string_content) @injection.content)))))
 ]
   (#match? @_comment "^(#|#\\s+)(?i:sql)\\s*$")
   (#set! injection.language "sql"))
