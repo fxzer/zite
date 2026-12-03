@@ -29,8 +29,11 @@ dotenvy.workspace = true
 futures.workspace = true
 fs.workspace = true
 gpui.workspace = true
+<<<<<<< 6e0a097e9ff8d6fd306bdea577d204f15bdfdbf7
 i18n.workspace = true
 json_dotpath.workspace = true
+=======
+>>>>>>> 460db1ad7b7bf6836bcee66659ce96383902e914
 language.workspace = true
 log.workspace = true
 paths.workspace = true

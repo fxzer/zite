@@ -410,9 +410,6 @@ impl Sub<OffsetUtf16> for MultiBufferOffsetUtf16 {
     }
 }
 
-#[derive(Copy, Clone, Debug, Default, Eq, Ord, PartialOrd, PartialEq)]
-pub struct BufferOffsetUtf16(pub OffsetUtf16);
-
 impl MultiBufferOffset {
     const ZERO: Self = Self(0);
     pub fn saturating_sub(self, other: MultiBufferOffset) -> usize {
@@ -685,14 +682,22 @@ struct BufferStateSnapshot {
 
 /// Buffer flags that `MultiBufferSnapshot` aggregates across its buffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+<<<<<<< 6e0a097e9ff8d6fd306bdea577d204f15bdfdbf7
 pub(crate) struct BufferStatus {
+=======
+struct BufferStatus {
+>>>>>>> 460db1ad7b7bf6836bcee66659ce96383902e914
     is_dirty: bool,
     has_deleted_file: bool,
     has_conflict: bool,
 }
 
 impl BufferStatus {
+<<<<<<< 6e0a097e9ff8d6fd306bdea577d204f15bdfdbf7
     pub(crate) fn new(buffer: &Buffer) -> Self {
+=======
+    fn new(buffer: &Buffer) -> Self {
+>>>>>>> 460db1ad7b7bf6836bcee66659ce96383902e914
         Self {
             is_dirty: buffer.is_dirty(),
             has_deleted_file: buffer
@@ -1271,24 +1276,6 @@ pub enum ExpandExcerptDirection {
     UpAndDown,
 }
 
-impl ExpandExcerptDirection {
-    pub fn should_expand_up(&self) -> bool {
-        match self {
-            ExpandExcerptDirection::Up => true,
-            ExpandExcerptDirection::Down => false,
-            ExpandExcerptDirection::UpAndDown => true,
-        }
-    }
-
-    pub fn should_expand_down(&self) -> bool {
-        match self {
-            ExpandExcerptDirection::Up => false,
-            ExpandExcerptDirection::Down => true,
-            ExpandExcerptDirection::UpAndDown => true,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct IndentGuide {
     pub buffer_id: BufferId,
@@ -1461,8 +1448,6 @@ impl MultiBuffer {
         self.read(cx).has_conflict()
     }
 
-    // The `is_empty` signature doesn't match what clippy expects
-    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self, cx: &App) -> MultiBufferOffset {
         self.read(cx).len()
     }
@@ -1631,7 +1616,7 @@ impl MultiBuffer {
                             original_indent_columns.push(original_indent_column);
                             insertions.push((
                                 buffer.anchor_before(range.start)..buffer.anchor_before(range.end),
-                                new_text.clone(),
+                                new_text,
                             ));
                         } else if !range.is_empty() {
                             deletions.push((
@@ -3084,7 +3069,7 @@ impl MultiBuffer {
 
                                 new_diff_transforms.push(
                                     DiffTransform::DeletedHunk {
-                                        base_text_byte_range: hunk.diff_base_byte_range.clone(),
+                                        base_text_byte_range: hunk.diff_base_byte_range,
                                         summary: base_text_summary,
                                         buffer_id: buffer_snapshot.remote_id(),
                                         hunk_info,
@@ -3613,18 +3598,29 @@ impl MultiBufferSnapshot {
                     .then(|| {
                         let mut word_diffs = Vec::new();
 
-                        if self.show_deleted_hunks || is_inverted {
-                            let hunk_start_offset = if is_inverted {
-                                Anchor::in_buffer(
-                                    excerpt.path_key_index,
-                                    buffer_snapshot.anchor_after(hunk.diff_base_byte_range.start),
-                                )
+                        let hunk_start_offset = if is_inverted {
+                            Anchor::in_buffer(
+                                excerpt.path_key_index,
+                                buffer_snapshot.anchor_after(hunk.diff_base_byte_range.start),
+                            )
+                            .to_offset(self)
+                        } else {
+                            Anchor::in_buffer(excerpt.path_key_index, hunk.buffer_range.start)
                                 .to_offset(self)
-                            } else {
-                                Anchor::in_buffer(excerpt.path_key_index, hunk.buffer_range.start)
-                                    .to_offset(self)
-                            };
+                        };
 
+                        let hunk_has_deleted_text = !is_inverted && {
+                            let mut cursor = self.diff_transforms.cursor::<MultiBufferOffset>(());
+                            cursor.seek(&hunk_start_offset, Bias::Right);
+                            matches!(
+                                cursor.item(),
+                                Some(DiffTransform::DeletedHunk { buffer_id, hunk_info, .. })
+                                    if *buffer_id == buffer_snapshot.remote_id()
+                                        && hunk_info.hunk_start_anchor == hunk.buffer_range.start
+                            )
+                        };
+
+                        if hunk_has_deleted_text || is_inverted {
                             word_diffs.extend(hunk.base_word_diffs.iter().map(|diff| {
                                 hunk_start_offset + diff.start..hunk_start_offset + diff.end
                             }));
@@ -3868,10 +3864,18 @@ impl MultiBufferSnapshot {
         cursor.seek(&start);
 
         std::iter::from_fn(move || {
-            let region = cursor.region()?;
-            if region.range.start > end {
-                return None;
-            }
+            let Some(region) = cursor.region().filter(|region| {
+                region.range.start < end || (region.range.start == end && start == end)
+            }) else {
+                let excerpt = cursor.excerpt()?;
+                if excerpt.text_summary.len != 0 || end != self.len() {
+                    return None;
+                }
+                let buffer = excerpt.buffer_snapshot(self);
+                let offset = BufferOffset(excerpt.range.context.start.to_offset(buffer));
+                cursor.next_excerpt();
+                return Some((buffer, offset..offset, None));
+            };
             let start_overshoot = start.saturating_sub(region.range.start);
             let end_overshoot = end.saturating_sub(region.range.start);
             let start = region
@@ -4626,8 +4630,15 @@ impl MultiBufferSnapshot {
         if self.language_settings(cx).extend_comment_on_newline
             && let Some(language_scope) = self.language_scope_at(Point::new(row.0, 0))
         {
-            let delimiters = language_scope.line_comment_prefixes();
-            for delimiter in delimiters {
+            let documentation_delimiter = language_scope
+                .documentation_comment()
+                .filter(|_| language_scope.override_name() == Some("comment"))
+                .map(|comment| &comment.prefix);
+            for delimiter in language_scope
+                .line_comment_prefixes()
+                .iter()
+                .chain(documentation_delimiter)
+            {
                 if *self
                     .chars_at(Point::new(row.0, indent.len() as u32))
                     .take(delimiter.chars().count())
@@ -5037,7 +5048,7 @@ impl MultiBufferSnapshot {
                                     base_text_byte_range.start..base_text_offset,
                                 );
                             position.0.add_text_dim(&position_in_hunk);
-                        } else if at_transform_end {
+                        } else if at_transform_end && base_text_offset > base_text_byte_range.end {
                             // diff_base offset falls outside this hunk's range;
                             // advance to see if the next transform is a better fit.
                             diff_transforms.next();
@@ -5706,13 +5717,16 @@ impl MultiBufferSnapshot {
             value: None,
         });
 
+        // The cursor is on the diff transform that contains `start_offset`. Seek to the
+        // start of its excerpt, so that a range starting on a transform in the middle of
+        // an excerpt is not mistaken for one starting at the excerpt. Otherwise the walk
+        // below would begin with an excerpt that starts before the range, and stop there.
+        cursor.seek_to_start_of_current_excerpt();
         if cursor
             .fetch_excerpt_with_range()
             .is_some_and(|(_, range)| bounds.contains(&range.start.key))
         {
             cursor.prev_excerpt();
-        } else {
-            cursor.seek_to_start_of_current_excerpt();
         }
         let mut prev_excerpt = cursor
             .fetch_excerpt_with_range()
@@ -5721,53 +5735,52 @@ impl MultiBufferSnapshot {
         cursor.next_excerpt_forwards();
 
         iter::from_fn(move || {
-            loop {
-                if self.singleton {
-                    return None;
-                }
-
-                let (next_excerpt, next_range) = cursor.fetch_excerpt_with_range()?;
-                cursor.next_excerpt_forwards();
-                if !bounds.contains(&next_range.start.key) {
-                    prev_excerpt = Some(next_excerpt);
-                    continue;
-                }
-
-                let next_region_start = next_range.start.value.unwrap();
-                let next_region_end = if let Some((_, range)) = cursor.fetch_excerpt_with_range() {
-                    range.start.value.unwrap()
-                } else {
-                    self.max_point()
-                };
-
-                let prev = prev_excerpt.as_ref().map(|excerpt| ExcerptBoundaryInfo {
-                    start_anchor: Anchor::in_buffer(
-                        excerpt.path_key_index,
-                        excerpt.range.context.start,
-                    ),
-                    range: excerpt.range.clone(),
-                    end_row: MultiBufferRow(next_region_start.row),
-                });
-
-                let next = ExcerptBoundaryInfo {
-                    start_anchor: Anchor::in_buffer(
-                        next_excerpt.path_key_index,
-                        next_excerpt.range.context.start,
-                    ),
-                    range: next_excerpt.range.clone(),
-                    end_row: if next_excerpt.has_trailing_newline {
-                        MultiBufferRow(next_region_end.row - 1)
-                    } else {
-                        MultiBufferRow(next_region_end.row)
-                    },
-                };
-
-                let row = MultiBufferRow(next_region_start.row);
-
-                prev_excerpt = Some(next_excerpt);
-
-                return Some(ExcerptBoundary { row, prev, next });
+            if self.singleton {
+                return None;
             }
+
+            let (next_excerpt, next_range) = cursor.fetch_excerpt_with_range()?;
+            cursor.next_excerpt_forwards();
+            #[cfg(test)]
+            multi_buffer_tests::EXCERPT_BOUNDARY_STEPS.with(|steps| steps.set(steps.get() + 1));
+            if !bounds.contains(&next_range.start.key) {
+                return None;
+            }
+
+            let next_region_start = next_range.start.value.unwrap();
+            let next_region_end = if let Some((_, range)) = cursor.fetch_excerpt_with_range() {
+                range.start.value.unwrap()
+            } else {
+                self.max_point()
+            };
+
+            let prev = prev_excerpt.as_ref().map(|excerpt| ExcerptBoundaryInfo {
+                start_anchor: Anchor::in_buffer(
+                    excerpt.path_key_index,
+                    excerpt.range.context.start,
+                ),
+                range: excerpt.range.clone(),
+                end_row: MultiBufferRow(next_region_start.row),
+            });
+
+            let next = ExcerptBoundaryInfo {
+                start_anchor: Anchor::in_buffer(
+                    next_excerpt.path_key_index,
+                    next_excerpt.range.context.start,
+                ),
+                range: next_excerpt.range.clone(),
+                end_row: if next_excerpt.has_trailing_newline {
+                    MultiBufferRow(next_region_end.row - 1)
+                } else {
+                    MultiBufferRow(next_region_end.row)
+                },
+            };
+
+            let row = MultiBufferRow(next_region_start.row);
+
+            prev_excerpt = Some(next_excerpt);
+
+            Some(ExcerptBoundary { row, prev, next })
         })
     }
 
@@ -6484,7 +6497,7 @@ impl MultiBufferSnapshot {
         self.lift_buffer_metadata::<MBD, _, _>(range, move |buffer, buffer_range| {
             Some(
                 buffer
-                    .diagnostics_in_range(buffer_range.start..buffer_range.end, false)
+                    .diagnostics_in_range(buffer_range, false)
                     .map(|entry| (entry.range, entry.diagnostic)),
             )
         })
@@ -6511,7 +6524,7 @@ impl MultiBufferSnapshot {
         self.lift_buffer_metadata::<MBD, _, _>(range, move |buffer, buffer_range| {
             Some(
                 buffer
-                    .diagnostics_in_range(buffer_range.start..buffer_range.end, false)
+                    .diagnostics_in_range(buffer_range, false)
                     .map(|entry| (entry.range, entry.diagnostic)),
             )
         })
@@ -6653,11 +6666,6 @@ impl MultiBufferSnapshot {
 
     fn try_path_for_anchor(&self, anchor: ExcerptAnchor) -> Option<&PathKey> {
         self.path_keys.get_index(anchor.path.0 as usize)
-    }
-
-    pub fn path_for_anchor(&self, anchor: ExcerptAnchor) -> &PathKey {
-        self.try_path_for_anchor(anchor)
-            .expect("invalid anchor: path was never added to multibuffer")
     }
 
     /// Returns the excerpt containing range and its offset start within the multibuffer or none if `range` spans multiple excerpts
@@ -7030,7 +7038,6 @@ impl MultiBufferSnapshot {
         start..end
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn check_invariants(&self) {
         let excerpts = self.excerpts.items(());
 
@@ -8420,7 +8427,7 @@ impl<'a> Iterator for ExcerptChunks<'a> {
 }
 
 impl ToOffset for Point {
-    fn to_offset<'a>(&self, snapshot: &MultiBufferSnapshot) -> MultiBufferOffset {
+    fn to_offset(&self, snapshot: &MultiBufferSnapshot) -> MultiBufferOffset {
         snapshot.point_to_offset(*self)
     }
     fn to_offset_utf16(&self, snapshot: &MultiBufferSnapshot) -> MultiBufferOffsetUtf16 {
@@ -8430,7 +8437,7 @@ impl ToOffset for Point {
 
 impl ToOffset for MultiBufferOffset {
     #[track_caller]
-    fn to_offset<'a>(&self, snapshot: &MultiBufferSnapshot) -> MultiBufferOffset {
+    fn to_offset(&self, snapshot: &MultiBufferSnapshot) -> MultiBufferOffset {
         assert!(
             *self <= snapshot.len(),
             "offset {} is greater than the snapshot.len() {}",
@@ -8445,7 +8452,7 @@ impl ToOffset for MultiBufferOffset {
 }
 
 impl ToOffset for MultiBufferOffsetUtf16 {
-    fn to_offset<'a>(&self, snapshot: &MultiBufferSnapshot) -> MultiBufferOffset {
+    fn to_offset(&self, snapshot: &MultiBufferSnapshot) -> MultiBufferOffset {
         snapshot.offset_utf16_to_offset(*self)
     }
 
@@ -8455,7 +8462,7 @@ impl ToOffset for MultiBufferOffsetUtf16 {
 }
 
 impl ToOffset for PointUtf16 {
-    fn to_offset<'a>(&self, snapshot: &MultiBufferSnapshot) -> MultiBufferOffset {
+    fn to_offset(&self, snapshot: &MultiBufferSnapshot) -> MultiBufferOffset {
         snapshot.point_utf16_to_offset(*self)
     }
     fn to_offset_utf16(&self, snapshot: &MultiBufferSnapshot) -> MultiBufferOffsetUtf16 {
@@ -8464,28 +8471,28 @@ impl ToOffset for PointUtf16 {
 }
 
 impl ToPoint for MultiBufferOffset {
-    fn to_point<'a>(&self, snapshot: &MultiBufferSnapshot) -> Point {
+    fn to_point(&self, snapshot: &MultiBufferSnapshot) -> Point {
         snapshot.offset_to_point(*self)
     }
-    fn to_point_utf16<'a>(&self, snapshot: &MultiBufferSnapshot) -> PointUtf16 {
+    fn to_point_utf16(&self, snapshot: &MultiBufferSnapshot) -> PointUtf16 {
         snapshot.offset_to_point_utf16(*self)
     }
 }
 
 impl ToPoint for Point {
-    fn to_point<'a>(&self, _: &MultiBufferSnapshot) -> Point {
+    fn to_point(&self, _: &MultiBufferSnapshot) -> Point {
         *self
     }
-    fn to_point_utf16<'a>(&self, snapshot: &MultiBufferSnapshot) -> PointUtf16 {
+    fn to_point_utf16(&self, snapshot: &MultiBufferSnapshot) -> PointUtf16 {
         snapshot.point_to_point_utf16(*self)
     }
 }
 
 impl ToPoint for PointUtf16 {
-    fn to_point<'a>(&self, snapshot: &MultiBufferSnapshot) -> Point {
+    fn to_point(&self, snapshot: &MultiBufferSnapshot) -> Point {
         snapshot.point_utf16_to_point(*self)
     }
-    fn to_point_utf16<'a>(&self, _: &MultiBufferSnapshot) -> PointUtf16 {
+    fn to_point_utf16(&self, _: &MultiBufferSnapshot) -> PointUtf16 {
         *self
     }
 }
