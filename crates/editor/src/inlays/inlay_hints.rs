@@ -371,6 +371,12 @@ impl Editor {
         {
             if invalidate_hints_for_buffers.is_empty() {
                 inlay_hints.clear();
+                invalidate_hints_for_buffers.extend(
+                    multi_buffer
+                        .read(cx)
+                        .all_buffers_iter()
+                        .map(|buffer| buffer.read(cx).remote_id()),
+                );
             } else {
                 inlay_hints.clear_for_buffers(
                     &invalidate_hints_for_buffers,
@@ -1006,7 +1012,7 @@ pub mod tests {
     use crate::inlays::inlay_hints::InlayHintRefreshReason;
     use crate::scroll::Autoscroll;
     use crate::scroll::ScrollAmount;
-    use crate::{Editor, SelectionEffects};
+    use crate::{Editor, RestartLanguageServer, SelectionEffects};
     use collections::HashSet;
     use futures::channel::oneshot;
     use futures::{StreamExt, future};
@@ -5030,6 +5036,70 @@ let c = 3;"#
                     1,
                     "Rust hints should still be present after editing. Got: {rs_hints:?}"
                 );
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    async fn test_no_hint_duplication_on_server_restart(cx: &mut gpui::TestAppContext) {
+        let edit_debounce = Duration::from_millis(700);
+        init_test(cx, &|settings| {
+            settings.defaults.inlay_hints = Some(InlayHintSettingsContent {
+                enabled: Some(true),
+                edit_debounce_ms: Some(edit_debounce.as_millis() as u64),
+                scroll_debounce_ms: Some(0),
+                ..InlayHintSettingsContent::default()
+            })
+        });
+        let server_runs = Arc::new(AtomicUsize::new(0));
+        let (_, editor, _fake_server) = prepare_test_objects(cx, {
+            let server_runs = server_runs.clone();
+            move |server, _| {
+                let label = format!("run {}", server_runs.fetch_add(1, Ordering::AcqRel));
+                server.set_request_handler::<lsp::request::InlayHintRequest, _, _>(move |_, _| {
+                    let label = label.clone();
+                    async move {
+                        Ok(Some(vec![lsp::InlayHint {
+                            position: lsp::Position::new(0, 7),
+                            label: lsp::InlayHintLabel::String(label),
+                            kind: None,
+                            text_edits: None,
+                            tooltip: None,
+                            padding_left: None,
+                            padding_right: None,
+                            data: None,
+                        }]))
+                    }
+                });
+            }
+        })
+        .await;
+        cx.executor().advance_clock(edit_debounce);
+        cx.run_until_parked();
+        editor
+            .update(cx, |editor, _, cx| {
+                assert_eq!(visible_hint_labels(editor, cx), vec!["run 0"]);
+            })
+            .unwrap();
+
+        editor
+            .update(cx, |editor, window, cx| {
+                editor.restart_language_server(&RestartLanguageServer, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(server_runs.load(Ordering::Acquire), 2);
+        editor
+            .update(cx, |editor, _, cx| {
+                assert_eq!(visible_hint_labels(editor, cx), vec!["run 1"]);
+            })
+            .unwrap();
+
+        cx.executor().advance_clock(edit_debounce);
+        cx.run_until_parked();
+        editor
+            .update(cx, |editor, _, cx| {
+                assert_eq!(visible_hint_labels(editor, cx), vec!["run 1"]);
             })
             .unwrap();
     }
