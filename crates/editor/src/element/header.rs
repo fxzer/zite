@@ -441,7 +441,7 @@ impl StickyHeaders {
                     size(line.hitbox.size.width, clip_bottom - clip_top),
                 ),
             };
-            window.with_content_mask(Some(mask.clone()), |window| {
+            window.with_content_mask(Some(mask), |window| {
                 window.paint_layer(mask.bounds, |window| {
                     let gutter_bounds = Bounds::new(
                         layout.gutter_hitbox.origin + point(Pixels::ZERO, line.offset),

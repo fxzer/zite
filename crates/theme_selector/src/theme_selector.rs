@@ -369,7 +369,7 @@ impl ThemeSelectorDelegate {
 /// before the selector was opened, just like holding `alt` does.
 pub(crate) fn render_compare_button(
     set_compare_button_held: impl Fn(bool, &mut App) + 'static,
-    cx: &App,
+    _cx: &App,
 ) -> impl IntoElement {
     let set_compare_button_held = Rc::new(set_compare_button_held);
 
