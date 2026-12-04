@@ -91,6 +91,10 @@
     "name": "粘贴",
     "description": "粘贴之前剪切或复制的项。"
   },
+  "project_panel::QuickLook": {
+    "name": "快速查看",
+    "description": "使用系统快速查看预览所选条目。"
+  },
   "project_panel::Redo": {
     "name": "重做",
     "description": "重做上一次撤销的文件操作。"

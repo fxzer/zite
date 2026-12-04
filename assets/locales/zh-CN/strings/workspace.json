@@ -1,6 +1,7 @@
 {
   "'{path}' does not exist": "“{path}”不存在",
   ".. and {count} more": "…以及另外 {count} 个",
+  "A newer version of Zite changed the database.": "较新版本的 Zite 修改了数据库。",
   "Are you sure you want to restart?": "确定要重启吗？",
   "Bottom dock": "底部停靠栏",
   "Cancel": "取消",
@@ -124,6 +125,7 @@
   "Unrecognized Projects ({count})": "未识别的项目（{count}）",
   "Untitled": "未命名",
   "Untrusted projects are opened in Restricted Mode to protect your system.": "为保护你的系统，不受信任的项目会以受限模式打开。",
+  "Update Zite to restore your workspace; until then, nothing is saved.": "请更新 Zite 以恢复你的工作区；在此之前，更改将不会被保存。",
   "Welcome": "欢迎",
   "Welcome back to Zite": "欢迎回到 Zite",
   "Welcome to Zite": "欢迎使用 Zite",
