@@ -30,5 +30,9 @@
   "search_panel::ToggleFocus": {
     "name": "切换焦点",
     "description": "切换搜索面板的焦点。"
+  },
+  "search_panel::ToggleViewMode": {
+    "name": "切换视图模式",
+    "description": "在列表和树形视图之间切换搜索结果。"
   }
 }

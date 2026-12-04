@@ -303,6 +303,10 @@
     "name": "全部折叠",
     "description": "折叠编辑器中所有可折叠的区域。"
   },
+  "editor::FoldAtCurrentIndentationLevel": {
+    "name": "按当前缩进级别折叠",
+    "description": "折叠当前缩进级别下的所有代码块。"
+  },
   "editor::FoldAtLevel": {
     "name": "折叠指定级别",
     "description": "折叠指定缩进级别的所有代码块。"

@@ -1,0 +1,6 @@
+{
+  "project_bookmarks::Toggle": {
+    "name": "切换书签列表",
+    "description": "打开或关闭全局书签选择器。"
+  }
+}
