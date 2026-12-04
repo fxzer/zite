@@ -6,9 +6,9 @@ All notable user-facing changes to Zite are listed here, newest first.
 
 - Clearer message in Agent Chat when an agent isn't installed.
 
-## 1.9.0 - 2026-12-04
+## 1.9.1 - 2026-12-04
 
-汇总近两周（`v1.7.0` 以来，对齐 Zed 上游至 `0df3247a97`）吸收的新增特性、性能内存优化与 Bug 修复（已过滤剔除所有 AI / Agent / 云端协同 / Telemetry 相关变更）。
+汇总近两周（`v1.7.0` 以来，对齐 Zed 上游至 `0df3247a97`）吸收的新增特性、性能内存优化与 Bug 修复（已过滤剔除所有 AI / Agent / 云端协同 / Telemetry 相关变更，并包含 `1.9.0` 全部内容及 Windows CLI 构建修复）。
 
 ### 新功能与体验优化
 
@@ -30,6 +30,7 @@ All notable user-facing changes to Zite are listed here, newest first.
 - **崩溃与越界防护**：修复分栏 Diff 移至新窗口崩溃（#67128）、GPUI 动画链变短越界 Panic（#67377）、`settings_json` 删除首数组元素崩溃及深层短键覆盖异常（#67581、#67678）、`gpui_wgpu` 显存 OOM 保护（#67655）、按 grapheme 边界安全截断文本（#66282）与零值哈希一致性（#67346）。
 - **LSP 与语言服务**：修复重启语言服务器后 Inlay Hints 重复显示（#67265）；终止 `call_hierarchy` 在服务端 progress 后的无限请求循环（#67266）；工作区根目录移动后自动重开 LSP 缓冲区（#67329）；`on-type formatting`（如 YAML `- `）恢复右偏光标（#67710）。
 - **面板、文件系统与远程**：修复透明主题 sticky-scroll 半滚动头部重绘穿透（#55076）、`tab switcher` 多缓冲同文件去重遗漏（#67464）、大纲面板后加载符号默认展开深度不生效（#67516）、Tooltip 滚动偏移（#66681）、系统窗口 Tab 组同步（#66556）、FIFO 特殊文件阻塞扫描器与 Git 任务（#67356）、`piper` 文件写入截断（#67160）及 SSH 远端二进制版本探测（#67751），以及搜索替换、GitLab、终端、`outline` 与 `settings` 等交互修复（#67470、#67493、#67431、#67389、#67784、#67767、#66816、#67607、#67626、#67121）。
+- **Windows 构建与 CI 引擎**：修复 `crates/cli/src/main.rs` 中 `mod windows` 前多余的 `#[cfg(target_os = "linux")]` 导致的 Windows CLI 编译失败；全量升级 GitHub Actions 至原生 Node.js 24 运行时。
 
 ## 1.1.16 - 2026-11-02
 

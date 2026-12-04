@@ -2,7 +2,7 @@
 description = "The fast, native VSCode alternative."
 edition.workspace = true
 name = "zite"
-version = "1.9.0"
+version = "1.9.1"
 publish.workspace = true
 license = "GPL-3.0-or-later"
 default-run = "zite"
