@@ -1006,8 +1006,6 @@ mod linux {
     }
 }
 
-#[cfg(target_os = "linux")]
-
 #[cfg(target_os = "windows")]
 mod windows {
     use anyhow::Context;
