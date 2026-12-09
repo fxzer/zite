@@ -1,6 +1,10 @@
 use gpui::{App, Context, Entity, IntoElement, ParentElement, Render, Subscription, div};
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 use i18n::t;
 use project::image_store::{ImageFormat, ImageMetadata};
+=======
+use project::image_store::{ImageFormat, ImageMetadata, RasterImageFormat};
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 use settings::Settings;
 use ui::prelude::*;
 use util::size::format_file_size;
@@ -66,6 +70,7 @@ impl Render for ImageInfo {
             );
         }
 
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         components.push(match metadata.format {
             ImageFormat::Png => "PNG".to_string(),
             ImageFormat::Jpeg => "JPEG".to_string(),
@@ -77,6 +82,25 @@ impl Render for ImageInfo {
             ImageFormat::Avif => "Avif".to_string(),
             _ => t!("Unknown").to_string(),
         });
+=======
+        components.push(
+            match metadata.format {
+                ImageFormat::Svg => "SVG",
+                ImageFormat::Raster(format) => match format {
+                    RasterImageFormat::Png => "PNG",
+                    RasterImageFormat::Jpeg => "JPEG",
+                    RasterImageFormat::Gif => "GIF",
+                    RasterImageFormat::WebP => "WebP",
+                    RasterImageFormat::Tiff => "TIFF",
+                    RasterImageFormat::Bmp => "BMP",
+                    RasterImageFormat::Ico => "ICO",
+                    RasterImageFormat::Avif => "Avif",
+                    _ => "Unknown",
+                },
+            }
+            .to_string(),
+        );
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 
         div().child(Label::new(components.join(" • ")).size(LabelSize::Small))
     }

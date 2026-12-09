@@ -779,6 +779,7 @@ impl RemoteServerPickerDelegate {
         };
         Some(
             h_flex()
+                .debug_selector(|| format!("remote-server-{}", server.display_host()))
                 .w_full()
                 .pt_1()
                 .px_3()
@@ -959,6 +960,7 @@ impl PickerDelegate for RemoteServerPickerDelegate {
                 let Some(server_entry) = self.state.servers.get(*server) else {
                     return;
                 };
+                cx.emit(DismissEvent);
                 match server_entry {
                     RemoteEntry::Project {
                         connection, index, ..
@@ -1209,13 +1211,27 @@ impl RemoteServerProjects {
         let focus_handle = cx.focus_handle();
         let remote_server_projects = cx.weak_entity();
         let default_picker = cx.new(|cx| {
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
             let delegate =
                 RemoteServerPickerDelegate::new(remote_server_projects, &BTreeSet::new(), cx);
             Picker::list(delegate, window, cx).embedded()
+=======
+            let delegate = RemoteServerPickerDelegate::new(
+                remote_server_projects,
+                &BTreeSet::new(),
+                false,
+                true,
+                cx,
+            );
+            Picker::list(delegate, window, cx)
+                .list_measure_all()
+                .show_scrollbar(true)
+                .embedded()
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
         });
         let mut read_ssh_config = RemoteSettings::get_global(cx).read_ssh_config;
         let ssh_config_updates = if read_ssh_config {
-            spawn_ssh_config_watch(fs.clone(), cx)
+            spawn_ssh_config_watch(fs.clone(), window, cx)
         } else {
             Task::ready(())
         };
@@ -1226,7 +1242,8 @@ impl RemoteServerProjects {
                 if read_ssh_config != new_read_ssh_config {
                     read_ssh_config = new_read_ssh_config;
                     if read_ssh_config {
-                        recent_projects.ssh_config_updates = spawn_ssh_config_watch(fs.clone(), cx);
+                        recent_projects.ssh_config_updates =
+                            spawn_ssh_config_watch(fs.clone(), window, cx);
                     } else {
                         recent_projects.ssh_config_servers.clear();
                         recent_projects.ssh_config_updates = Task::ready(());
@@ -2059,7 +2076,6 @@ impl RemoteServerProjects {
                     let distro_name = distro_name.clone();
                     move |_, _: &menu::Confirm, window, cx| {
                         remove_wsl_distro(cx.entity(), index, distro_name.clone(), window, cx);
-                        cx.focus_self(window);
                     }
                 }))
                 .child(
@@ -2071,7 +2087,6 @@ impl RemoteServerProjects {
                         .child(Label::new(t!("Remove Distro")).color(Color::Error))
                         .on_click(cx.listener(move |_, _, window, cx| {
                             remove_wsl_distro(cx.entity(), index, distro_name.clone(), window, cx);
-                            cx.focus_self(window);
                         })),
                 )
         })
@@ -2220,7 +2235,6 @@ impl RemoteServerProjects {
                                 window,
                                 cx,
                             );
-                            cx.focus_self(window);
                         }
                     }))
                     .child(
@@ -2238,7 +2252,6 @@ impl RemoteServerProjects {
                                     window,
                                     cx,
                                 );
-                                cx.focus_self(window);
                             })),
                     )
             })
@@ -2289,7 +2302,6 @@ impl RemoteServerProjects {
         _cx: &mut Context<Self>,
     ) -> impl IntoElement {
         v_flex()
-            .min_h(rems(20.))
             .size_full()
             .child(self.default_picker.clone())
             .into_any_element()
@@ -2314,7 +2326,11 @@ impl RemoteServerProjects {
     }
 }
 
-fn spawn_ssh_config_watch(fs: Arc<dyn Fs>, cx: &Context<RemoteServerProjects>) -> Task<()> {
+fn spawn_ssh_config_watch(
+    fs: Arc<dyn Fs>,
+    window: &mut Window,
+    cx: &Context<RemoteServerProjects>,
+) -> Task<()> {
     enum ConfigSource {
         User(String),
         Global(String),
@@ -2346,7 +2362,7 @@ fn spawn_ssh_config_watch(fs: Arc<dyn Fs>, cx: &Context<RemoteServerProjects>) -
     // Combine into a single stream so that only one is parsed at once.
     let mut merged_stream = futures::stream::select_all(streams);
 
-    cx.spawn(async move |remote_server_projects, cx| {
+    cx.spawn_in(window, async move |remote_server_projects, cx| {
         let _tasks = tasks; // Keeps the background watchers alive
         let mut global_hosts = BTreeSet::default();
         let mut user_hosts = BTreeSet::default();
@@ -2363,17 +2379,21 @@ fn spawn_ssh_config_watch(fs: Arc<dyn Fs>, cx: &Context<RemoteServerProjects>) -
 
             // Sync to Model
             if remote_server_projects
-                .update(cx, |project, cx| {
+                .update_in(cx, |project, window, cx| {
                     project.ssh_config_servers = global_hosts
                         .iter()
                         .chain(user_hosts.iter())
                         .map(SharedString::from)
                         .collect();
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
                     let ssh_config_servers = project.ssh_config_servers.clone();
                     project.default_picker.update(cx, |picker, cx| {
                         picker.delegate.reload(&ssh_config_servers, cx);
                         cx.notify();
                     });
+=======
+                    project.refresh_default_picker(window, cx);
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
                     cx.notify();
                 })
                 .is_err()
@@ -2483,10 +2503,14 @@ mod filter_tests {
 }
 
 #[cfg(test)]
-mod create_host_tests {
+mod tests {
     use super::*;
     use gpui::TestAppContext;
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
     use workspace::AppState;
+=======
+    use util::path;
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 
     fn init_test(cx: &mut TestAppContext) -> Arc<AppState> {
         cx.update(|cx| {
@@ -2495,6 +2519,102 @@ mod create_host_tests {
             editor::init(cx);
             state
         })
+    }
+
+    #[gpui::test]
+    async fn test_ssh_config_changes_refresh_rendered_hosts(cx: &mut TestAppContext) {
+        let app_state = init_test(cx);
+        let fs = app_state.fs.as_fake();
+        let config_path = user_ssh_config_file();
+        fs.create_dir(config_path.parent().expect("SSH config has a parent"))
+            .await
+            .expect("create SSH config directory");
+        fs.insert_file(&config_path, Vec::new()).await;
+
+        let project = Project::test(fs.clone(), [], cx).await;
+        let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| Workspace::test_new(project, window, cx));
+            MultiWorkspace::new(workspace, window, cx)
+        });
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        workspace.update_in(cx, |workspace, window, cx| {
+            let weak = cx.weak_entity();
+            workspace.toggle_modal(window, cx, |window, cx| {
+                RemoteServerProjects::new(false, fs.clone(), window, weak, cx)
+            });
+        });
+        cx.run_until_parked();
+
+        // Settle the initial picker refresh before discovery changes its item count.
+        fs.insert_file(&config_path, b"Host alpha beta\n".to_vec())
+            .await;
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("remote-server-alpha").is_some());
+        assert!(cx.debug_bounds("remote-server-beta").is_some());
+
+        fs.insert_file(&config_path, b"Host beta\n".to_vec()).await;
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("remote-server-alpha").is_none());
+        assert!(cx.debug_bounds("remote-server-beta").is_some());
+
+        fs.insert_file(&config_path, Vec::new()).await;
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("remote-server-beta").is_none());
+    }
+
+    #[gpui::test]
+    async fn test_ssh_config_changes_refresh_filtered_hosts(cx: &mut TestAppContext) {
+        let app_state = init_test(cx);
+        let fs = app_state.fs.as_fake();
+        let config_path = user_ssh_config_file();
+        fs.create_dir(config_path.parent().expect("SSH config has a parent"))
+            .await
+            .expect("create SSH config directory");
+        fs.insert_file(&config_path, b"Host beta\n".to_vec()).await;
+
+        let project = Project::test(fs.clone(), [], cx).await;
+        let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| Workspace::test_new(project, window, cx));
+            MultiWorkspace::new(workspace, window, cx)
+        });
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        let modal = workspace.update_in(cx, |workspace, window, cx| {
+            let weak = cx.weak_entity();
+            workspace.toggle_modal(window, cx, |window, cx| {
+                RemoteServerProjects::new(false, fs.clone(), window, weak, cx)
+            });
+            workspace
+                .active_modal::<RemoteServerProjects>(cx)
+                .expect("remote projects modal is open")
+        });
+        cx.run_until_parked();
+        modal.update_in(cx, |modal, window, cx| {
+            modal.default_picker.update(cx, |picker, cx| {
+                picker.set_query("be", window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("remote-server-beta").is_some());
+
+        fs.insert_file(&config_path, b"Host alpha beta berry\n".to_vec())
+            .await;
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("remote-server-alpha").is_none());
+        assert!(cx.debug_bounds("remote-server-beta").is_some());
+        assert!(cx.debug_bounds("remote-server-berry").is_some());
+
+        fs.insert_file(&config_path, b"Host alpha berry\n".to_vec())
+            .await;
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("remote-server-alpha").is_none());
+        assert!(cx.debug_bounds("remote-server-beta").is_none());
+        assert!(cx.debug_bounds("remote-server-berry").is_some());
+        assert_eq!(
+            modal.read_with(cx, |modal, cx| modal.default_picker.read(cx).query(cx)),
+            "be"
+        );
     }
 
     #[gpui::test]
@@ -2553,12 +2673,19 @@ mod create_host_tests {
     #[gpui::test]
     async fn test_project_picker_resolves_dot_relative_to_home_dir(cx: &mut TestAppContext) {
         let app_state = init_test(cx);
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         let fs: Arc<dyn Fs> = app_state.fs.clone();
+=======
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
         app_state
             .fs
             .as_fake()
             .insert_tree(
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
                 util::path!("/remote/home"),
+=======
+                path!("/remote/home"),
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
                 serde_json::json!({
                     "remote_file": "Content",
                     "sub": {},
@@ -2567,7 +2694,11 @@ mod create_host_tests {
             .await;
 
         // A freshly connected remote project has no worktrees yet.
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         let project = Project::test(fs.clone(), [], cx).await;
+=======
+        let project = Project::test(app_state.fs.clone(), [], cx).await;
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
         let (workspace, cx) =
             cx.add_window_view(|window, cx| Workspace::test_new(project.clone(), window, cx));
 
@@ -2579,7 +2710,11 @@ mod create_host_tests {
                     ServerIndex::Ssh(SshServerIndex(0)),
                     remote::MockConnectionOptions { id: 0 }.into(),
                     project.clone(),
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
                     RemotePathBuf::from_str(util::path!("/remote/home"), PathStyle::local()),
+=======
+                    RemotePathBuf::from_str(path!("/remote/home"), PathStyle::local()),
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
                     window,
                     cx,
                     weak,

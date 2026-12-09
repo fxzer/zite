@@ -1,7 +1,11 @@
 use std::{collections::HashSet, sync::Arc};
 
 use futures::future::{FutureExt, Shared};
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 use fuzzy_nucleo::{Case, LengthPenalty, StringMatchCandidate, match_strings};
+=======
+use fuzzy_nucleo::{StringMatchCandidate, match_strings};
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 use gpui::{
     App, Context, DismissEvent, Entity, ParentElement, SharedString, Task, WeakEntity, Window,
     actions,
@@ -156,6 +160,7 @@ impl PickerDelegate for ProjectBookmarksDelegate {
                 .map(|(i, bookmark)| StringMatchCandidate::new(i, &bookmark.label))
                 .collect();
 
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
             let matches = match_strings(
                 candidates.as_slice(),
                 &query,
@@ -163,6 +168,9 @@ impl PickerDelegate for ProjectBookmarksDelegate {
                 LengthPenalty::On,
                 candidates.len(),
             );
+=======
+            let matches = match_strings(candidates.as_slice(), &query, Default::default());
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 
             picker
                 .update(cx, |picker, cx| {

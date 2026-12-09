@@ -3,7 +3,10 @@ use gpui::{
     Action, AnyElement, App, Context, DismissEvent, Entity, EventEmitter, Focusable, Render, Task,
     WeakEntity, Window,
 };
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 use i18n::t;
+=======
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 use picker::{Picker, PickerDelegate, TogglePreview};
 use settings::{ActiveSettingsProfileName, SettingsStore};
 use ui::{Button, Color, HighlightedLabel, KeyBinding, ListItem, ListItemSpacing, prelude::*};
@@ -398,16 +401,19 @@ impl SettingsProfile {
 }
 
 fn display_name(profile: &SettingsProfile) -> String {
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
     profile
         .name()
         .map(str::to_owned)
         .unwrap_or_else(|| t!("Disabled").to_string())
+=======
+    profile.name().unwrap_or("Disabled").to_owned()
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use editor;
     use gpui::{TestAppContext, UpdateGlobal, VisualTestContext};
     use menu::{Cancel, Confirm, SelectNext};
     use project::{FakeFs, Project};

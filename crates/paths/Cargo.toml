@@ -13,10 +13,14 @@ test-support = []
 
 [lib]
 path = "src/paths.rs"
+doctest = false
 
 [dependencies]
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 anyhow.workspace = true
 const_format.workspace = true
+=======
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 dirs.workspace = true
 ignore.workspace = true
 util.workspace = true

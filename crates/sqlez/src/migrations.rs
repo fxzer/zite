@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::connection::Connection;
 
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 /// The SQL of an already applied migration step no longer matches the stored text.
 /// Retrying cannot fix this, so callers can stop early when they see it.
 #[derive(Debug)]
@@ -36,6 +37,8 @@ impl std::fmt::Display for MigrationChangedError {
 impl std::error::Error for MigrationChangedError {}
 
 
+=======
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 /// The database has completed migrations that the caller doesn't know about, because a newer
 /// version of the app migrated it, and they aren't all additive. Its schema may no longer match
 /// what this version expects.
@@ -127,6 +130,12 @@ impl Connection {
 
             let mut did_migrate = false;
             for (index, migration) in migrations.iter().enumerate() {
+                if completed_migrations
+                    .get(index)
+                    .is_some_and(|(_, _, completed)| completed.as_str() == *migration)
+                {
+                    continue;
+                }
                 let migration =
                     sqlformat::format(migration, &sqlformat::QueryParams::None, Default::default());
                 if let Some((_, _, completed_migration)) = completed_migrations.get(index) {

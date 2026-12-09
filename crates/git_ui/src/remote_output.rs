@@ -23,25 +23,41 @@ const PULL_REQUEST_HINTS: &[PullRequestHint] = &[
     // GitHub: "Create a pull request for 'branch' on GitHub by visiting:"
     PullRequestHint {
         needle: "Create a pull request",
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         label: n!("Create Pull Request"),
+=======
+        label: "Create Pull Request",
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
         kind: PullRequestLinkKind::Create,
     },
     // Bitbucket: "Create pull request for branch:"
     PullRequestHint {
         needle: "Create pull request",
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         label: n!("Create Pull Request"),
+=======
+        label: "Create Pull Request",
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
         kind: PullRequestLinkKind::Create,
     },
     // GitLab: "To create a merge request for branch, visit:"
     PullRequestHint {
         needle: "create a merge request",
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         label: n!("Create Merge Request"),
+=======
+        label: "Create Merge Request",
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
         kind: PullRequestLinkKind::Create,
     },
     // GitLab: "View merge request for branch:"
     PullRequestHint {
         needle: "View merge request",
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         label: n!("View Merge Request"),
+=======
+        label: "View Merge Request",
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
         kind: PullRequestLinkKind::View,
     },
 ];
@@ -256,12 +272,16 @@ pub fn format_output(action: &RemoteAction, output: RemoteCommandOutput) -> Succ
                     PullRequestLinkKind::View => SuccessStyle::OpenPullRequest { label, url },
                 };
                 SuccessMessage {
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
                     message: t!(
                         "Pushed {branch} to {remote}",
                         branch = branch_name,
                         remote = remote_ref.name
                     )
                     .to_string(),
+=======
+                    message: format!("Pushed {} to {}", branch_name, remote_ref.name),
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
                     style,
                 }
             } else {

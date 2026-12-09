@@ -16,7 +16,7 @@ use picker::{Picker, PickerDelegate};
 use project::Project;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use settings::Settings;
+use settings::{RegisterSetting, Settings, SettingsContent, TabSwitcherSettingsContent};
 use std::{cmp::Reverse, sync::Arc};
 use ui::{
     DecoratedIcon, IconDecoration, IconDecorationKind, ListItem, ListItemSpacing, Tooltip,
@@ -28,6 +28,20 @@ use workspace::{
     item::{ItemHandle, ItemSettings, ShowDiagnostics, TabContentParams},
     pane::{render_item_indicator, tab_details},
 };
+
+#[derive(Clone, Copy, Debug, RegisterSetting)]
+pub struct TabSwitcherSettings {
+    pub show_file_preview: bool,
+}
+
+impl Settings for TabSwitcherSettings {
+    fn from_settings(content: &SettingsContent) -> Self {
+        let tab_switcher: &TabSwitcherSettingsContent = content.tab_switcher.as_ref().unwrap();
+        Self {
+            show_file_preview: tab_switcher.show_file_preview.unwrap(),
+        }
+    }
+}
 
 const PANEL_WIDTH_REMS: f32 = 28.;
 
@@ -464,9 +478,10 @@ impl TabSwitcherDelegate {
             fuzzy_nucleo::match_strings(
                 &candidates,
                 &query,
-                fuzzy_nucleo::Case::Smart,
-                fuzzy_nucleo::LengthPenalty::On,
-                10000,
+                fuzzy_nucleo::StringMatchOptions {
+                    max_results: fuzzy_nucleo::MaxResults::limit::<10_000>(),
+                    ..Default::default()
+                },
             )
             .into_iter()
             .map(|m| all_items[m.candidate_id].clone())
@@ -608,7 +623,11 @@ impl TabSwitcherDelegate {
             return;
         };
 
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         if self.mode.opens_in_active_pane()
+=======
+        if self.open_in_active_pane
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
             && let Some(project_path) = tab_match.item.single_file_project_path(cx)
         {
             let Some(workspace) = self.workspace.upgrade() else {
@@ -754,6 +773,10 @@ impl PickerDelegate for TabSwitcherDelegate {
         self.selected_index
     }
 
+    fn select_on_hover(&self) -> bool {
+        false
+    }
+
     fn set_selected_index(
         &mut self,
         ix: usize,
@@ -762,7 +785,11 @@ impl PickerDelegate for TabSwitcherDelegate {
     ) {
         self.selected_index = ix;
 
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         if !self.mode.opens_in_active_pane() {
+=======
+        if !self.open_in_active_pane && TabSwitcherSettings::get_global(cx).show_file_preview {
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
             let Some(selected_match) = self.matches.get(self.selected_index()) else {
                 return;
             };
@@ -897,7 +924,16 @@ impl PickerDelegate for TabSwitcherDelegate {
                 .spacing(ListItemSpacing::Sparse)
                 .inset(true)
                 .toggle_state(selected)
-                .child(h_flex().w_full().min_w_0().overflow_hidden().child(label))
+                .child(
+                    h_flex()
+                        .when(ix == 0, |row| {
+                            row.debug_selector(|| "tab-switcher-first-item".into())
+                        })
+                        .w_full()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(label),
+                )
                 .start_slot::<DecoratedIcon>(icon)
                 .map(|el| {
                     if self.selected_index == ix {

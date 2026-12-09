@@ -10,7 +10,6 @@ use std::marker::PhantomData;
 use std::mem;
 use std::{cmp::Ordering, fmt, iter::FromIterator, sync::Arc};
 pub use tree_map::{MapSeekTarget, TreeMap, TreeSet};
-use ztracing::instrument;
 
 #[cfg(test)]
 pub const TREE_BASE: usize = 2;
@@ -62,11 +61,11 @@ pub trait ContextLessSummary: Clone {
 impl<T: ContextLessSummary> Summary for T {
     type Context<'a> = ();
 
-    fn zero<'a>((): ()) -> Self {
+    fn zero((): ()) -> Self {
         T::zero()
     }
 
-    fn add_summary<'a>(&mut self, summary: &Self, (): ()) {
+    fn add_summary(&mut self, summary: &Self, (): ()) {
         T::add_summary(self, summary)
     }
 }
@@ -377,7 +376,6 @@ impl<T: Item> SumTree<T> {
         }
     }
 
-    #[allow(unused)]
     pub fn items<'a>(&'a self, cx: <T::Summary as Summary>::Context<'a>) -> Vec<T> {
         let mut items = Vec::new();
         let mut cursor = self.cursor::<()>(cx);
@@ -396,7 +394,6 @@ impl<T: Item> SumTree<T> {
     /// A more efficient version of `Cursor::new()` + `Cursor::seek()` + `Cursor::item()`.
     ///
     /// Only returns the item that exactly has the target match.
-    #[instrument(skip_all)]
     pub fn find_exact<'a, 'slf, D, Target>(
         &'slf self,
         cx: <T::Summary as Summary>::Context<'a>,
@@ -422,7 +419,6 @@ impl<T: Item> SumTree<T> {
     }
 
     /// A more efficient version of `Cursor::new()` + `Cursor::seek()` + `Cursor::item()`
-    #[instrument(skip_all)]
     pub fn find<'a, 'slf, D, Target>(
         &'slf self,
         cx: <T::Summary as Summary>::Context<'a>,
@@ -507,7 +503,6 @@ impl<T: Item> SumTree<T> {
     }
 
     /// A more efficient version of `Cursor::new()` + `Cursor::seek()` + `Cursor::item()`
-    #[instrument(skip_all)]
     pub fn find_with_prev<'a, 'slf, D, Target>(
         &'slf self,
         cx: <T::Summary as Summary>::Context<'a>,
@@ -618,7 +613,6 @@ impl<T: Item> SumTree<T> {
         FilterCursor::new(self, cx, filter_node)
     }
 
-    #[allow(dead_code)]
     pub fn first(&self) -> Option<&T> {
         self.leftmost_leaf().0.items().first()
     }
@@ -1562,11 +1556,6 @@ mod tests {
     use rand::{distr::StandardUniform, prelude::*};
     use std::cmp;
 
-    #[ctor::ctor(unsafe)]
-    fn init_logger() {
-        zlog::init_test();
-    }
-
     #[test]
     fn test_extend_and_push_tree() {
         let mut tree1 = SumTree::default();
@@ -1581,6 +1570,7 @@ mod tests {
 
     #[test]
     fn test_random() {
+        env_logger::builder().is_test(true).init();
         let mut starting_seed = 0;
         if let Ok(value) = std::env::var("SEED") {
             starting_seed = value.parse().expect("invalid SEED variable");

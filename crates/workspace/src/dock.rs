@@ -1,9 +1,13 @@
 use crate::focus_follows_mouse::FocusFollowsMouse as _;
 use crate::persistence::model::DockData;
 use crate::status_bar::HideStatusItem;
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 use crate::{
     ActivityBarSettings, DraggedDock, Event, FocusFollowsMouse, ModalLayer, Pane, WorkspaceSettings,
 };
+=======
+use crate::{DraggedDock, Event, ModalLayer, Pane, WorkspaceSettings};
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 use crate::{Workspace, status_bar::StatusItemView};
 use anyhow::Context as _;
 use client::proto;
@@ -282,7 +286,6 @@ pub struct Dock {
     is_open: bool,
     active_panel_index: Option<usize>,
     focus_handle: FocusHandle,
-    focus_follows_mouse: FocusFollowsMouse,
     restoration: DockRestoreState,
     zoom_layer_open: bool,
     modal_layer: Entity<ModalLayer>,
@@ -465,7 +468,6 @@ impl Dock {
                 active_panel_index: None,
                 is_open: false,
                 focus_handle: focus_handle.clone(),
-                focus_follows_mouse: WorkspaceSettings::get_global(cx).focus_follows_mouse,
                 _subscriptions: [focus_subscription, zoom_subscription],
                 restoration: DockRestoreState::Restoring { pending: None },
                 zoom_layer_open: false,
@@ -782,8 +784,8 @@ impl Dock {
                             .iter()
                             .position(|entry| entry.panel.panel_id() == Entity::entity_id(panel))
                         {
-                            this.set_open(true, window, cx);
                             this.activate_panel(ix, window, cx);
+                            this.set_open(true, window, cx);
                             window.focus(&panel.read(cx).activation_focus_handle(cx), cx);
                         }
                     }
@@ -1067,6 +1069,14 @@ impl Dock {
         }
     }
 
+    /// Panel buttons focus this before dispatching their action. A zoomed panel isn't rendered
+    /// inside its dock, so the dock's own handle would be outside the frame and the action dropped.
+    pub(crate) fn panel_button_focus_handle(&self, window: &Window, cx: &App) -> FocusHandle {
+        self.zoomed_panel(window, cx)
+            .map(|panel| panel.panel_focus_handle(cx))
+            .unwrap_or_else(|| self.focus_handle.clone())
+    }
+
     pub fn active_panel_size(&self) -> Option<PanelSizeState> {
         if self.is_open {
             self.active_panel_entry().map(|entry| entry.size_state)
@@ -1295,8 +1305,8 @@ impl Dock {
         }
     }
 
-    fn dispatch_context() -> KeyContext {
-        let mut dispatch_context = KeyContext::new_with_defaults();
+    fn dispatch_context(cx: &App) -> KeyContext {
+        let mut dispatch_context = KeyContext::new_with_defaults(cx.platform_info().os);
         dispatch_context.add("Dock");
 
         dispatch_context
@@ -1347,7 +1357,7 @@ impl Dock {
 
 impl Render for Dock {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dispatch_context = Self::dispatch_context();
+        let dispatch_context = Self::dispatch_context(cx);
         if let Some(entry) = self.visible_entry() {
             let position = self.position;
             let create_resize_handle = || {
@@ -1413,7 +1423,7 @@ impl Render for Dock {
                 .id("dock-panel")
                 .key_context(dispatch_context)
                 .track_focus(&self.focus_handle(cx))
-                .focus_follows_mouse(self.focus_follows_mouse, cx)
+                .focus_follows_mouse(WorkspaceSettings::get_global(cx).focus_follows_mouse, cx)
                 .flex()
                 .bg(cx.theme().colors().panel_background)
                 .border_color(cx.theme().colors().border)
@@ -1502,7 +1512,7 @@ impl Render for PanelButtons {
                 let (action, tooltip, is_active_button) =
                     dock.panel_button_action(i, icon_tooltip, window, cx);
 
-                let focus_handle = dock.focus_handle(cx);
+                let focus_handle = dock.panel_button_focus_handle(window, cx);
                 let icon_label = entry.panel.icon_label(window, cx);
 
                 Some(
@@ -1689,12 +1699,19 @@ pub mod test {
         pub position: DockPosition,
         pub zoomed: bool,
         pub active: bool,
+        /// Keeps track of the values provided to [`Self::set_active`], to allow
+        /// inspecting whether the panel was activated or deactivated.
+        pub activation_history: Vec<bool>,
         pub focus_handle: FocusHandle,
         pub activation_focus_handle: Option<FocusHandle>,
         pub default_size: Pixels,
         pub flexible: bool,
         pub activation_priority: u32,
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         pub enabled: bool,
+=======
+        pub pane: Option<Entity<Pane>>,
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
     }
     actions!(test_only, [ToggleTestPanel]);
 
@@ -1706,12 +1723,17 @@ pub mod test {
                 position,
                 zoomed: false,
                 active: false,
+                activation_history: Vec::new(),
                 focus_handle: cx.focus_handle(),
                 activation_focus_handle: None,
                 default_size: px(300.),
                 flexible: false,
                 activation_priority,
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
                 enabled: true,
+=======
+                pane: None,
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
             }
         }
 
@@ -1827,6 +1849,7 @@ pub mod test {
 
         fn set_active(&mut self, active: bool, _window: &mut Window, _cx: &mut Context<Self>) {
             self.active = active;
+            self.activation_history.push(active);
         }
 
         fn enabled(&self, _: &App) -> bool {
@@ -1835,6 +1858,10 @@ pub mod test {
 
         fn activation_priority(&self) -> u32 {
             self.activation_priority
+        }
+
+        fn pane(&self) -> Option<Entity<Pane>> {
+            self.pane.clone()
         }
     }
 

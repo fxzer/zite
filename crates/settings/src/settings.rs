@@ -25,6 +25,7 @@ pub mod private {
 
 use gpui::{App, Global};
 
+use crate as settings;
 use std::env;
 use std::{borrow::Cow, fmt, str};
 use util::asset_str;
@@ -44,13 +45,34 @@ pub use settings_file::*;
 pub use settings_json::*;
 pub use settings_store::{
     DefaultSemanticTokenRules, InvalidSettingsError, LSP_SETTINGS_SCHEMA_URL_PREFIX,
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
     LocalSettingsKind, LocalSettingsPath, Settings, SettingsFile,
     SettingsJsonSchemaParams, SettingsKey, SettingsLocation, SettingsParseResult, SettingsStore,
+=======
+    LocalSettingsKind, LocalSettingsPath, MigrationStatus, Settings, SettingsFile,
+    SettingsJsonSchemaParams, SettingsLocation, SettingsParseResult, SettingsStore,
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 };
 
 pub use vscode_import::{VsCodeSettings, VsCodeSettingsSource};
 
 pub use keymap_file::ActionSequence;
+
+#[derive(Clone, Debug, Default, RegisterSetting)]
+pub struct CopilotSettings {
+    pub enterprise_uri: Option<String>,
+}
+
+impl Settings for CopilotSettings {
+    fn from_settings(content: &SettingsContent) -> Self {
+        Self {
+            enterprise_uri: content
+                .copilot
+                .as_ref()
+                .and_then(|copilot| copilot.enterprise_uri.clone()),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActiveSettingsProfileName(pub String);

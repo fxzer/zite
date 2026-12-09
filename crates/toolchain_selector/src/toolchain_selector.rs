@@ -11,8 +11,12 @@ use gpui::{
     Focusable, KeyContext, ParentElement, Render, Styled, Subscription, Task, WeakEntity, Window,
     actions, pulsating_between,
 };
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 use i18n::t;
 use language::{Language, LanguageName, Toolchain, ToolchainScope};
+=======
+use language::{LanguageName, Toolchain, ToolchainScope};
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 use open_path_prompt::OpenPathDelegate;
 use picker::{Picker, PickerDelegate};
 use project::{DirectoryLister, Project, ProjectPath, Toolchains, WorktreeId};
@@ -70,7 +74,6 @@ fn scope_description(scope: &ToolchainScope) -> SharedString {
 pub struct ToolchainSelector {
     state: State,
     create_search_state: Arc<dyn Fn(&mut Window, &mut Context<Self>) -> SearchState + 'static>,
-    language: Option<Arc<Language>>,
     project: Entity<Project>,
     language_name: LanguageName,
     worktree_id: WorktreeId,
@@ -200,6 +203,7 @@ impl AddToolchainState {
             cx,
         )
         .show_hidden()
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
             .with_footer(Arc::new(move |_, cx| {
                 let error = weak
                     .read_with(cx, |this, _| {
@@ -255,6 +259,61 @@ impl AddToolchainState {
                         .into_any(),
                 )
             }));
+=======
+        .with_footer(Arc::new(move |_, cx| {
+            let error = weak
+                .read_with(cx, |this, _| {
+                    if let AddState::Path { error, .. } = &this.state {
+                        error.clone()
+                    } else {
+                        None
+                    }
+                })
+                .ok()
+                .flatten();
+            let is_loading = weak
+                .read_with(cx, |this, _| {
+                    matches!(
+                        this.state,
+                        AddState::Path {
+                            input_state: PathInputState::Resolving(_),
+                            ..
+                        }
+                    )
+                })
+                .unwrap_or_default();
+            Some(
+                v_flex()
+                    .child(Divider::horizontal())
+                    .child(
+                        h_flex()
+                            .p_1()
+                            .justify_between()
+                            .gap_2()
+                            .child(Label::new("Select Toolchain Path").color(Color::Muted).map(
+                                |this| {
+                                    if is_loading {
+                                        this.with_animation(
+                                            "select-toolchain-label",
+                                            Animation::new(Duration::from_secs(2))
+                                                .repeat()
+                                                .with_easing(pulsating_between(0.4, 0.8)),
+                                            |label, delta| label.alpha(delta),
+                                        )
+                                        .into_any()
+                                    } else {
+                                        this.into_any_element()
+                                    }
+                                },
+                            ))
+                            .when_some(error, |this, error| {
+                                this.child(Label::new(error).color(Color::Error))
+                            }),
+                    )
+                    .into_any(),
+            )
+        }));
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 
         (lister, rx)
     }
@@ -569,25 +628,7 @@ impl Render for AddToolchainState {
                                                         window,
                                                         cx,
                                                     );
-                                                }))
-                                                .map(|this| {
-                                                    if false {
-                                                        this.with_animation(
-                                                            "inspecting-user-toolchain",
-                                                            Animation::new(Duration::from_millis(
-                                                                500,
-                                                            ))
-                                                            .repeat()
-                                                            .with_easing(pulsating_between(
-                                                                0.4, 0.8,
-                                                            )),
-                                                            |label, delta| label.alpha(delta),
-                                                        )
-                                                        .into_any()
-                                                    } else {
-                                                        this.into_any_element()
-                                                    }
-                                                }),
+                                                })),
                                         )
                                     })),
                             )
@@ -708,22 +749,6 @@ impl ToolchainSelector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let language_registry = project.read(cx).languages().clone();
-        cx.spawn({
-            let language_name = language_name.clone();
-            async move |this, cx| {
-                let language = language_registry
-                    .language_for_name(&language_name.0)
-                    .await
-                    .ok();
-                this.update(cx, |this, cx| {
-                    this.language = language;
-                    cx.notify();
-                })
-                .ok();
-            }
-        })
-        .detach();
         let project_clone = project.clone();
         let language_name_clone = language_name.clone();
         let relative_path_clone = relative_path.clone();
@@ -755,7 +780,6 @@ impl ToolchainSelector {
         Self {
             state: State::Search(create_search_state(window, cx)),
             create_search_state,
-            language: None,
             project,
             language_name,
             worktree_id,
@@ -791,7 +815,7 @@ impl ToolchainSelector {
 
 impl Render for ToolchainSelector {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut key_context = KeyContext::new_with_defaults();
+        let mut key_context = KeyContext::new_with_defaults(cx.platform_info().os);
         key_context.add("ToolchainSelector");
 
         v_flex()

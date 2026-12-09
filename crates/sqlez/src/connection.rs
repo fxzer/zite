@@ -2,7 +2,6 @@ use std::{
     cell::RefCell,
     ffi::{CStr, CString},
     marker::PhantomData,
-    path::Path,
     ptr,
 };
 
@@ -64,6 +63,15 @@ impl Connection {
             // Turn on extended error codes
             sqlite3_extended_result_codes(connection.sqlite3, 1);
 
+            // Wait for the database lock to be released instead of failing
+            // immediately with SQLITE_BUSY. Some databases (e.g. the agent
+            // threads database) are shared between Zed instances, so transient
+            // lock contention is expected; failing fast turns it into a
+            // storm of dropped saves and retry churn.
+            if !connection.sqlite3.is_null() {
+                sqlite3_busy_timeout(connection.sqlite3, 5000);
+            }
+
             connection.last_error()?;
         }
 
@@ -119,11 +127,14 @@ impl Connection {
         }
     }
 
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
     pub fn backup_main_to(&self, destination: impl AsRef<Path>) -> Result<()> {
         let destination = Self::open_file(destination.as_ref().to_string_lossy().as_ref())?;
         self.backup_main(&destination)
     }
 
+=======
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
     pub fn sql_has_syntax_error(&self, sql: &str) -> Option<(String, usize)> {
         let sql = CString::new(sql).unwrap();
         let mut remaining_sql = sql.as_c_str();

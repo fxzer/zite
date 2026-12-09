@@ -17,6 +17,8 @@ use zite_actions::{ExtensionCategoryFilter, Extensions};
 
 use crate::render_compare_button;
 
+use crate::render_compare_button;
+
 pub(crate) struct IconThemeSelector {
     picker: Entity<Picker<IconThemeSelectorDelegate>>,
 }
@@ -277,6 +279,15 @@ impl PickerDelegate for IconThemeSelectorDelegate {
                 .icon_theme
                 .name(SystemAppearance::global(cx).0)
         });
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
+=======
+
+        telemetry::event!(
+            "Settings Changed",
+            setting = "icon_theme",
+            value = theme_name
+        );
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 
         let appearance = Appearance::from(window.appearance());
 
@@ -448,7 +459,11 @@ impl PickerDelegate for IconThemeSelectorDelegate {
                         }),
                 )
                 .child(h_flex().gap_2().children(compare_button).child(
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
                     Button::new("more-icon-themes", t!("Install Icon Themes")).on_click(
+=======
+                    Button::new("more-icon-themes", "Install Icon Themes").on_click(
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
                         move |_event, window, cx| {
                             window.dispatch_action(
                                 Box::new(Extensions {

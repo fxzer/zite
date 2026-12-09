@@ -421,7 +421,11 @@ async fn test_sort_keeps_order_of_equal_keys(cx: &mut TestAppContext) {
 
     let sorted_matches = CompletionsMenu::sort_string_matches(
         matches,
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         |_| query,
+=======
+        Some(query),
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
         SnippetSortOrder::default(),
         &completions,
     );
@@ -551,7 +555,11 @@ async fn filter_and_sort_matches(
     cx: &mut TestAppContext,
 ) -> Vec<StringMatch> {
     let matches = filter_matches(query, completions, cx).await;
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
     CompletionsMenu::sort_string_matches(matches, |_| query, snippet_sort_order, completions)
+=======
+    CompletionsMenu::sort_string_matches(matches, Some(query), snippet_sort_order, completions)
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 }
 
 async fn filter_matches(

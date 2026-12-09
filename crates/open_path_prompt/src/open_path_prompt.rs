@@ -7,8 +7,12 @@ use file_finder_settings::FileFinderSettings;
 use file_icons::FileIcons;
 use futures::channel::oneshot;
 use fuzzy::{CharBag, StringMatch, StringMatchCandidate};
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 use gpui::{Entity, HighlightStyle, PromptButton, StyledText, Subscription, Task};
 use i18n::t;
+=======
+use gpui::{Action, Entity, HighlightStyle, StyledText, Subscription, Task};
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 use picker::{Picker, PickerDelegate};
 use project::{DirectoryItem, DirectoryLister, Worktree};
 use settings::SettingsStore;
@@ -20,18 +24,19 @@ use std::{
         atomic::{self, AtomicBool},
     },
 };
-use ui::{Context, LabelLike, ListItem, Window};
+use ui::{Context, KeyBinding, LabelLike, ListItem, Window};
 use ui::{HighlightedLabel, ListItemSpacing, prelude::*};
 use util::{
-    ResultExt, maybe,
+    maybe,
     paths::{PathStyle, compare_paths},
 };
-use workspace::Workspace;
+use workspace::{OpenPathPromptMode, OpenPathPromptResult, Workspace};
 
 pub struct OpenPathPrompt;
 
 pub struct OpenPathDelegate {
-    tx: Option<oneshot::Sender<Option<Vec<PathBuf>>>>,
+    on_confirm: Option<Box<dyn FnOnce(Option<OpenPathPromptResult>)>>,
+    mode: OpenPathPromptMode,
     lister: DirectoryLister,
     selected_index: usize,
     directory_state: DirectoryState,
@@ -59,14 +64,12 @@ impl OpenPathDelegate {
         relative_to: PathBuf,
         cx: &App,
     ) -> Self {
-        let path_style = lister.path_style(cx);
-        let sort_mode = cx
-            .try_global::<SettingsStore>()
-            .and_then(|store| store.merged_settings().project_panel.as_ref()?.sort_mode)
-            .unwrap_or_default();
-        Self {
-            tx: Some(tx),
+        Self::with_confirmation(
+            Box::new(move |result| {
+                tx.send(result.map(|result| result.paths)).ok();
+            }),
             lister,
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
             selected_index: 0,
             directory_state: DirectoryState::None {
                 create: creating_path,
@@ -86,6 +89,13 @@ impl OpenPathDelegate {
             relative_to,
             unresolved_root: None,
         }
+=======
+            creating_path,
+            OpenPathPromptMode::SelectPath,
+            relative_to,
+            cx,
+        )
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
     }
 
     pub fn with_footer(
@@ -201,6 +211,132 @@ impl OpenPathDelegate {
         }
     }
 
+    fn for_open(
+        tx: oneshot::Sender<Option<OpenPathPromptResult>>,
+        lister: DirectoryLister,
+        mode: OpenPathPromptMode,
+        relative_to: PathBuf,
+        cx: &App,
+    ) -> Self {
+        let delegate = Self::with_confirmation(
+            Box::new(move |result| {
+                tx.send(result).ok();
+            }),
+            lister,
+            false,
+            mode,
+            relative_to,
+            cx,
+        );
+        if mode == OpenPathPromptMode::SelectPath {
+            return delegate;
+        }
+        delegate.with_footer(Arc::new(move |_, cx| {
+            let (primary_label, secondary_label) = if mode == OpenPathPromptMode::NewWindow {
+                ("New Window", "This Window")
+            } else {
+                ("This Window", "New Window")
+            };
+            Some(
+                h_flex()
+                    .flex_1()
+                    .p_1p5()
+                    .gap_1()
+                    .justify_end()
+                    .border_t_1()
+                    .border_color(cx.theme().colors().border_variant)
+                    .child(
+                        Button::new("open_secondary", secondary_label)
+                            .key_binding(KeyBinding::for_action(&menu::SecondaryConfirm, cx))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(menu::SecondaryConfirm.boxed_clone(), cx)
+                            }),
+                    )
+                    .child(
+                        Button::new("open_primary", primary_label)
+                            .key_binding(KeyBinding::for_action(&menu::Confirm, cx))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(menu::Confirm.boxed_clone(), cx)
+                            }),
+                    )
+                    .into_any_element(),
+            )
+        }))
+    }
+
+    fn with_confirmation(
+        on_confirm: Box<dyn FnOnce(Option<OpenPathPromptResult>)>,
+        lister: DirectoryLister,
+        creating_path: bool,
+        mode: OpenPathPromptMode,
+        relative_to: PathBuf,
+        cx: &App,
+    ) -> Self {
+        let path_style = lister.path_style(cx);
+        let sort_mode = cx
+            .try_global::<SettingsStore>()
+            .and_then(|store| store.merged_settings().project_panel.as_ref()?.sort_mode)
+            .unwrap_or_default();
+        Self {
+            on_confirm: Some(on_confirm),
+            mode,
+            lister,
+            selected_index: 0,
+            directory_state: DirectoryState::None {
+                create: creating_path,
+            },
+            string_matches: Vec::new(),
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            should_dismiss: true,
+            prompt_root: match path_style {
+                PathStyle::Unix => "/".to_string(),
+                PathStyle::Windows => "C:\\".to_string(),
+            },
+            path_style,
+            replace_prompt: Task::ready(()),
+            render_footer: Arc::new(|_, _| None),
+            hidden_entries: false,
+            sort_mode,
+            relative_to,
+            unresolved_root: None,
+        }
+    }
+
+    /// Resolves `./` and `../` against the directory of `root` once it is known whether `root`
+    /// is a single file, refreshing the listing when that changes the base directory.
+    fn track_unresolved_root(
+        picker: &mut Picker<Self>,
+        root: Entity<Worktree>,
+        window: &mut Window,
+        cx: &mut Context<Picker<Self>>,
+    ) {
+        let subscription = cx.observe_in(&root, window, |picker, root, window, cx| {
+            let delegate = &mut picker.delegate;
+            let Some(directory) =
+                OpenPathPrompt::root_directory(root.read(cx), delegate.path_style)
+            else {
+                return;
+            };
+            delegate.unresolved_root = None;
+            if directory == delegate.relative_to {
+                return;
+            }
+            delegate.relative_to = directory;
+            // The listing is cached by the query, which no longer resolves to the same directory.
+            let create = matches!(
+                delegate.directory_state,
+                DirectoryState::Create { .. } | DirectoryState::None { create: true }
+            );
+            delegate.directory_state = DirectoryState::None { create };
+            picker.refresh(window, cx);
+        });
+        picker.delegate.unresolved_root = Some(subscription);
+    }
+
+    fn resolve_path(&self, path: &str) -> String {
+        resolve_relative_path(path, &self.relative_to, self.path_style)
+    }
+
     fn current_dir(&self) -> &'static str {
         match self.path_style {
             PathStyle::Unix => "./",
@@ -210,11 +346,19 @@ impl OpenPathDelegate {
 }
 
 /// Directory that `./` and `../` queries resolve against, see [`OpenPathPrompt::relative_to`].
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 pub(crate) struct RelativeBase {
     pub(crate) directory: PathBuf,
     /// The project root `directory` was derived from, when it was not known yet whether that
     /// root is a single file.
     pub(crate) unresolved_root: Option<Entity<Worktree>>,
+=======
+struct RelativeBase {
+    directory: PathBuf,
+    /// The project root `directory` was derived from, when it was not known yet whether that
+    /// root is a single file.
+    unresolved_root: Option<Entity<Worktree>>,
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 }
 
 impl RelativeBase {
@@ -262,11 +406,93 @@ impl OpenPathPrompt {
         _window: Option<&mut Window>,
         _: &mut Context<Workspace>,
     ) {
-        workspace.set_prompt_for_open_path(Box::new(|workspace, lister, window, cx| {
-            let (tx, rx) = futures::channel::oneshot::channel();
-            Self::prompt_for_open_path(workspace, lister, false, None, tx, window, cx);
+        workspace.set_prompt_for_open_path(Box::new(|workspace, lister, mode, window, cx| {
+            let (tx, rx) = oneshot::channel();
+            let relative_to = Self::relative_to(workspace, &lister, false, cx);
+            let delegate = OpenPathDelegate::for_open(tx, lister, mode, relative_to.directory, cx);
+            Self::prompt_for_path(
+                workspace,
+                delegate,
+                relative_to.unresolved_root,
+                None,
+                window,
+                cx,
+            );
             rx
         }));
+    }
+
+    /// Directory that `./` and `../` queries resolve against: the active file's directory
+    /// when opening, otherwise the first project root (or its parent directory when the root
+    /// is a single file, even one not saved yet), falling back to the process cwd, or to the
+    /// remote home directory for a remote project, whose lister must never be asked for a client
+    /// path.
+    ///
+    /// Workspace paths are only used when `lister` browses the project's own file system: a
+    /// [`DirectoryLister::Local`] lister for a remote project lists the local machine, where the
+    /// remote paths may be absent or point to unrelated files.
+    fn relative_to(
+        workspace: &Workspace,
+        lister: &DirectoryLister,
+        creating_path: bool,
+        cx: &App,
+    ) -> RelativeBase {
+        let current_dir = || std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let project = workspace.project().read(cx);
+        if matches!(lister, DirectoryLister::Local(..)) && !project.is_local() {
+            return RelativeBase::resolved(current_dir());
+        }
+        let path_style = project.path_style(cx);
+        let active_file_directory = (!creating_path)
+            .then(|| workspace.active_item(cx))
+            .flatten()
+            .and_then(|item| item.project_path(cx))
+            .and_then(|project_path| {
+                workspace
+                    .project()
+                    .read(cx)
+                    .absolute_path(&project_path, cx)
+            })
+            .and_then(|path| path_style.parent(&path).map(Path::to_path_buf));
+        if let Some(directory) = active_file_directory {
+            return RelativeBase::resolved(directory);
+        }
+        if let Some(root) = workspace.visible_worktrees(cx).next() {
+            return match Self::root_directory(root.read(cx), path_style) {
+                Some(directory) => RelativeBase::resolved(directory),
+                // Assume a directory, as most roots are, until the root's entries arrive.
+                None => RelativeBase {
+                    directory: root.read(cx).abs_path().to_path_buf(),
+                    unresolved_root: Some(root),
+                },
+            };
+        }
+        RelativeBase::resolved(if project.is_local() {
+            current_dir()
+        } else {
+            PathBuf::from(REMOTE_HOME)
+        })
+    }
+
+    /// Directory of a project root: the root itself, or its parent directory when the root is
+    /// a single file, even one not saved yet. Returns `None` while that is not known yet.
+    fn root_directory(worktree: &Worktree, path_style: PathStyle) -> Option<PathBuf> {
+        let abs_path = worktree.abs_path();
+        let is_file = match worktree.root_entry() {
+            Some(entry) => entry.is_file(),
+            // A local worktree gets its root entry on creation and a remote one with its first
+            // complete update, so a root still missing after that is a file not saved yet.
+            None if worktree.is_local() || worktree.completed_scan_id() > 0 => true,
+            None => return None,
+        };
+        Some(if is_file {
+            path_style
+                .parent(&abs_path)
+                .unwrap_or(&abs_path)
+                .to_path_buf()
+        } else {
+            abs_path.to_path_buf()
+        })
     }
 
     pub fn register_new_path(
@@ -276,13 +502,23 @@ impl OpenPathPrompt {
     ) {
         workspace.set_prompt_for_new_path(Box::new(
             |workspace, lister, suggested_name, window, cx| {
-                let (tx, rx) = futures::channel::oneshot::channel();
-                Self::prompt_for_new_path(workspace, lister, suggested_name, tx, window, cx);
+                let (tx, rx) = oneshot::channel();
+                let relative_to = Self::relative_to(workspace, &lister, true, cx);
+                let delegate = OpenPathDelegate::new(tx, lister, true, relative_to.directory, cx);
+                Self::prompt_for_path(
+                    workspace,
+                    delegate,
+                    relative_to.unresolved_root,
+                    suggested_name,
+                    window,
+                    cx,
+                );
                 rx
             },
         ));
     }
 
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
     /// Directory that `./` and `../` queries resolve against: the active file's directory
     /// when opening, otherwise the first project root (or its parent directory when the root
     /// is a single file, even one not saved yet), falling back to the process cwd, or to the
@@ -357,16 +593,19 @@ impl OpenPathPrompt {
     }
 
     fn prompt_for_open_path(
+=======
+    fn prompt_for_path(
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
         workspace: &mut Workspace,
-        lister: DirectoryLister,
-        creating_path: bool,
+        delegate: OpenPathDelegate,
+        unresolved_root: Option<Entity<Worktree>>,
         suggested_name: Option<String>,
-        tx: oneshot::Sender<Option<Vec<PathBuf>>>,
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) {
         let relative_to = Self::relative_to(workspace, &lister, creating_path, cx);
         workspace.toggle_modal(window, cx, |window, cx| {
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
             let delegate = OpenPathDelegate::new(
                 tx,
                 lister.clone(),
@@ -380,23 +619,19 @@ impl OpenPathPrompt {
                 OpenPathDelegate::track_unresolved_root(&mut picker, root, window, cx);
             }
             let mut query = lister.default_query(cx);
+=======
+            let mut query = delegate.lister.default_query(cx);
+            let mut picker = Picker::uniform_list(delegate.show_hidden(), window, cx);
+            if let Some(root) = unresolved_root {
+                OpenPathDelegate::track_unresolved_root(&mut picker, root, window, cx);
+            }
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
             if let Some(suggested_name) = suggested_name {
                 query.push_str(&suggested_name);
             }
             picker.set_query(&query, window, cx);
             picker
         });
-    }
-
-    fn prompt_for_new_path(
-        workspace: &mut Workspace,
-        lister: DirectoryLister,
-        suggested_name: Option<String>,
-        tx: oneshot::Sender<Option<Vec<PathBuf>>>,
-        window: &mut Window,
-        cx: &mut Context<Workspace>,
-    ) {
-        Self::prompt_for_open_path(workspace, lister, true, suggested_name, tx, window, cx);
     }
 }
 
@@ -805,9 +1040,14 @@ impl PickerDelegate for OpenPathDelegate {
         )
     }
 
-    fn confirm(&mut self, _: bool, window: &mut Window, cx: &mut Context<Picker<Self>>) {
+    fn confirm(&mut self, secondary: bool, window: &mut Window, cx: &mut Context<Picker<Self>>) {
         let Some(candidate) = self.get_entry(self.selected_index) else {
             return;
+        };
+        let open_in_new_window = match self.mode {
+            OpenPathPromptMode::SelectPath => false,
+            OpenPathPromptMode::CurrentWindow => secondary,
+            OpenPathPromptMode::NewWindow => !secondary,
         };
 
         match &self.directory_state {
@@ -818,6 +1058,7 @@ impl PickerDelegate for OpenPathDelegate {
                     if parent_path == &self.prompt_root && candidate.path.string.is_empty() {
                         PathBuf::from(&self.prompt_root)
                     } else {
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
                         let Some(confirmed_path) = self
                             .path_style
                             .join_path_preserving_components(
@@ -831,9 +1072,18 @@ impl PickerDelegate for OpenPathDelegate {
                             return;
                         };
                         confirmed_path
+=======
+                        self.path_style.normalize_separators(self.path_style.join(
+                            Path::new(self.lister.resolve_tilde(&resolved_parent, cx).as_ref()),
+                            &candidate.path.string,
+                        ))
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
                     };
-                if let Some(tx) = self.tx.take() {
-                    tx.send(Some(vec![confirmed_path])).ok();
+                if let Some(on_confirm) = self.on_confirm.take() {
+                    on_confirm(Some(OpenPathPromptResult {
+                        paths: vec![confirmed_path],
+                        open_in_new_window,
+                    }));
                 }
             }
             DirectoryState::Create {
@@ -851,6 +1101,7 @@ impl PickerDelegate for OpenPathDelegate {
                         if parent_path == &self.prompt_root && user_input.file.string.is_empty() {
                             PathBuf::from(&self.prompt_root)
                         } else {
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
                             let Some(prompted_path) = self
                                 .path_style
                                 .join_path_preserving_components(
@@ -864,6 +1115,10 @@ impl PickerDelegate for OpenPathDelegate {
                                 return;
                             };
                             prompted_path
+=======
+                            let parent_path = self.lister.resolve_tilde(&resolved_parent, cx);
+                            PathBuf::from(format!("{parent_path}{}", user_input.file.string))
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
                         };
                     if user_input.exists {
                         self.should_dismiss = false;
@@ -890,16 +1145,22 @@ impl PickerDelegate for OpenPathDelegate {
                                     if answer != Some(0) {
                                         return;
                                     }
-                                    if let Some(tx) = picker.delegate.tx.take() {
-                                        tx.send(Some(vec![prompted_path])).ok();
+                                    if let Some(on_confirm) = picker.delegate.on_confirm.take() {
+                                        on_confirm(Some(OpenPathPromptResult {
+                                            paths: vec![prompted_path],
+                                            open_in_new_window,
+                                        }));
                                     }
                                     cx.emit(gpui::DismissEvent);
                                 })
                                 .ok();
                         });
                         return;
-                    } else if let Some(tx) = self.tx.take() {
-                        tx.send(Some(vec![prompted_path])).ok();
+                    } else if let Some(on_confirm) = self.on_confirm.take() {
+                        on_confirm(Some(OpenPathPromptResult {
+                            paths: vec![prompted_path],
+                            open_in_new_window,
+                        }));
                     }
                 }
             },
@@ -914,8 +1175,8 @@ impl PickerDelegate for OpenPathDelegate {
 
     fn dismissed(&mut self, _: &mut Window, cx: &mut Context<Picker<Self>>) {
         self.cancel_flag.store(true, atomic::Ordering::Release);
-        if let Some(tx) = self.tx.take() {
-            tx.send(None).ok();
+        if let Some(on_confirm) = self.on_confirm.take() {
+            on_confirm(None);
         }
         cx.emit(gpui::DismissEvent)
     }
@@ -1146,11 +1407,15 @@ fn path_candidates(
 fn resolve_relative_path(path: &str, relative_to: &Path, path_style: PathStyle) -> String {
     let parent = || match path_style.parent(relative_to) {
         // A single-component base like `~` has no lexical parent, so let the host resolve `..`.
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         Some(parent) if parent.as_os_str().is_empty() => PathBuf::from(
             path_style
                 .join(relative_to, "..")
                 .unwrap_or_else(|| format!("{}{}", relative_to.to_string_lossy(), path_style.primary_separator())),
         ),
+=======
+        Some(parent) if parent.as_os_str().is_empty() => path_style.join(relative_to, ".."),
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
         Some(parent) => parent.to_path_buf(),
         // There is no parent above a root.
         None => relative_to.to_path_buf(),
@@ -1164,12 +1429,21 @@ fn resolve_relative_path(path: &str, relative_to: &Path, path_style: PathStyle) 
     // Repeated separators (`.//nested`) must not turn the operand into an absolute path,
     // which `join` would use in place of the base.
     let join = |base: &Path, rest: &str| {
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
         let trimmed = rest.trim_start_matches(path_style.separators_ch());
         let mut joined = path_style
             .join(base, trimmed)
             .unwrap_or_else(|| base.join(trimmed).to_string_lossy().into_owned());
         // Joining onto a verbatim (`\\?\`) base or empty rest ensures the trailing separator
         // expected by callers to tell a directory query from a file query is present.
+=======
+        let mut joined = path_style
+            .join(base, rest.trim_start_matches(path_style.separators_ch()))
+            .to_string_lossy()
+            .into_owned();
+        // Joining onto a verbatim (`\\?\`) base drops the trailing separator, which callers
+        // rely on to tell a directory query from a directory and file name pair.
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
         if rest.ends_with(path_style.separators_ch())
             && !joined.ends_with(path_style.separators_ch())
         {

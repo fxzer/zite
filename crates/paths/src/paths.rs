@@ -320,6 +320,7 @@ pub fn agents_file() -> &'static PathBuf {
     AGENTS_FILE.get_or_init(|| config_dir().join("AGENTS.md"))
 }
 
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 /// User-facing display form of the user-global `AGENTS.md` file path —
 /// i.e. what a human should see in messages and prompts, with the
 /// platform's native path separator and home/config directory shorthand.
@@ -336,6 +337,8 @@ pub const GLOBAL_AGENTS_FILE_DISPLAY: &str =
 pub const GLOBAL_AGENTS_FILE_DISPLAY: &str =
     const_format::concatcp!("~/.config/", APP_NAME_LOWERCASE, "/AGENTS.md");
 
+=======
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 /// Returns the path to the extensions directory.
 ///
 /// This is where installed extensions are stored.
@@ -457,7 +460,11 @@ pub fn remote_servers_dir() -> &'static PathBuf {
     REMOTE_SERVERS_DIR.get_or_init(|| data_dir().join("remote_servers"))
 }
 
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 /// Returns the relative path to a `.zite` folder within a project.
+=======
+/// Returns the relative path to a `.zed` folder within a project.
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 pub fn local_settings_folder_name() -> &'static str {
     ".zite"
 }

@@ -1,5 +1,6 @@
 // --- subpixel sprites --- //
 
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 struct SubpixelSprite {
     order: u32,
     pad: u32,
@@ -19,12 +20,16 @@ struct SubpixelSpriteOutput {
     @location(3) clip_distances: vec4<f32>,
     @location(4) @interpolate(flat) sprite_id: u32,
 }
+=======
+// Subpixel sprites share the monochrome sprite layout and vertex shader.
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 
 struct SubpixelSpriteFragmentOutput {
     @location(0) @blend_src(0) foreground: vec4<f32>,
     @location(0) @blend_src(1) alpha: vec4<f32>,
 }
 
+<<<<<<< 99c90e63bd0248a1eb8a32065c8010a620ea6e5f
 @vertex
 fn vs_subpixel_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> SubpixelSpriteOutput {
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
@@ -39,8 +44,10 @@ fn vs_subpixel_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_i
     return out;
 }
 
+=======
+>>>>>>> cafee3bae0b0684bb30145f66ea45f7fa964393c
 @fragment
-fn fs_subpixel_sprite(input: SubpixelSpriteOutput) -> SubpixelSpriteFragmentOutput {
+fn fs_subpixel_sprite(input: MonoSpriteVarying) -> SubpixelSpriteFragmentOutput {
     var sample = textureSample(t_sprite, s_sprite, input.tile_position).rgb;
     if (gamma_params.is_bgr != 0u) {
         sample = sample.bgr;
