@@ -9,7 +9,13 @@ license = "GPL-3.0-or-later"
 workspace = true
 
 [lib]
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a:crates/zite_env_vars/Cargo.toml
 path = "src/zite_env_vars.rs"
+=======
+path = "src/zed_env_vars.rs"
+test = false
+doctest = false
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc:crates/zed_env_vars/Cargo.toml
 
 [features]
 default = []

@@ -57,7 +57,11 @@ impl DiffHunkRenderer for StagedDiffHunkRenderer {
         let controls = h_flex()
             .gap_0p5()
             .child(
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
                 Button::new(("unstage", row as u64), t!("Unstage"))
+=======
+                Button::new(("unstage", row as u64), "Unstage")
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
                     .size(ButtonSize::Compact)
                     .alpha(if status.is_pending() { 0.66 } else { 1.0 })
                     .tooltip(Tooltip::text(t!("Unstage Hunk")))
@@ -670,7 +674,7 @@ impl Render for StagedDiffToolbar {
 mod tests {
     use crate::project_diff::{self, ProjectDiff};
     use git::repository::RepoPath;
-    use gpui::{Action as _, TestAppContext};
+    use gpui::TestAppContext;
     use language::Point;
     use project::{FakeFs, Fs as _};
     use serde_json::json;

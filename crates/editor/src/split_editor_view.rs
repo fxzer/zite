@@ -40,7 +40,6 @@ impl SplitEditorState {
         }
     }
 
-    #[allow(clippy::misnamed_getters)]
     pub fn left_ratio(&self) -> f32 {
         self.visible_left_ratio
     }
@@ -241,14 +240,6 @@ struct SplitBufferHeadersPrepaintState {
     content_bounds: Bounds<Pixels>,
     sticky_header: Option<AnyElement>,
     non_sticky_headers: Vec<BufferHeaderLayout>,
-}
-
-impl IntoElement for SplitBufferHeadersElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for SplitBufferHeadersElement {

@@ -216,7 +216,17 @@ impl Editor {
         })?;
 
         Some(cx.spawn(async move |editor, cx| {
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
             if on_type_formatting.await?.is_some() {
+=======
+            if let Some(transaction) = on_type_formatting.await? {
+                if push_to_client_history {
+                    buffer.update(cx, |buffer, _| {
+                        buffer.push_transaction(transaction, Instant::now());
+                        buffer.finalize_last_transaction();
+                    });
+                }
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
                 editor
                     .update(cx, |editor, cx| {
                         editor.refresh_document_highlights(cx);
@@ -368,6 +378,7 @@ impl Editor {
                         menu.initial_position.to_offset(&snapshot) == position.to_offset(&snapshot)
                     };
                     if position_matches {
+                        self.completion_tasks.clear();
                         return;
                     }
                 }

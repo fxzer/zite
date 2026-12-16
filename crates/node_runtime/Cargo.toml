@@ -20,22 +20,30 @@ anyhow.workspace = true
 async-compression.workspace = true
 async-tar.workspace = true
 async-trait.workspace = true
-chrono.workspace = true
+chrono = { workspace = true, default-features = true }
 futures.workspace = true
+gpui.workspace = true
 http_client.workspace = true
 log.workspace = true
+managed_resources.workspace = true
 paths.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
 sha2.workspace = true
+=======
+settings.workspace = true
+shellexpand.workspace = true
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
 smol.workspace = true
+thiserror.workspace = true
 util.workspace = true
 watch.workspace = true
 which.workspace = true
 
-[target.'cfg(windows)'.dependencies]
-async-std.workspace = true
-
-[package.metadata.cargo-shear]
-ignored = ["async-std"]
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+http_client = { workspace = true, features = ["test-support"] }
+settings = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

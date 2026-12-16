@@ -32,7 +32,11 @@ smol.workspace = true
 tempfile.workspace = true
 util.workspace = true
 workspace.workspace = true
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
 zite_actions.workspace = true
+=======
+zed_actions.workspace = true
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 which.workspace = true

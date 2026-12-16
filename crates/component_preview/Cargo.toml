@@ -10,6 +10,8 @@ workspace = true
 
 [lib]
 path = "src/component_preview.rs"
+test = false
+doctest = false
 
 [features]
 default = []
@@ -35,8 +37,12 @@ assets.workspace = true
 editor.workspace = true
 env_logger.workspace = true
 fs.workspace = true
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
 gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
 node_runtime.workspace = true
+=======
+gpui_platform = { workspace = true, features = ["screen-capture", "font-kit", "wayland", "x11"] }
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
 release_channel.workspace = true
 reqwest_client.workspace = true
 session.workspace = true

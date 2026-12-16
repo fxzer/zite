@@ -160,6 +160,7 @@ impl ToastLayer {
         cx.notify();
     }
 
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
     pub fn active_toast<V>(&self) -> Option<Entity<V>>
     where
         V: 'static,
@@ -168,6 +169,8 @@ impl ToastLayer {
         active_toast.toast.view().downcast::<V>().ok()
     }
 
+=======
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
     fn pause_dismiss_timer(&mut self) {
         let Some(dismiss_timer) = self.dismiss_timer.take() else {
             return;

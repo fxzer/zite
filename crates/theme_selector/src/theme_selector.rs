@@ -369,7 +369,11 @@ impl ThemeSelectorDelegate {
 /// before the selector was opened, just like holding `alt` does.
 pub(crate) fn render_compare_button(
     set_compare_button_held: impl Fn(bool, &mut App) + 'static,
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
     _cx: &App,
+=======
+    cx: &App,
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
 ) -> impl IntoElement {
     let set_compare_button_held = Rc::new(set_compare_button_held);
 
@@ -411,10 +415,19 @@ pub(crate) fn render_compare_button(
         .child(
             div()
                 .debug_selector(|| "compare-theme-button".to_string())
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
                 .child(
                     Button::new("compare-theme", t!("Compare"))
                         .key_binding(KeyBinding::from_keystrokes([alt_keystroke].into())),
                 ),
+=======
+                .child(Button::new("compare-theme", "Compare").key_binding(
+                    KeyBinding::from_keystrokes(
+                        [alt_keystroke].into(),
+                        KeyBinding::is_vim_mode(cx),
+                    ),
+                )),
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
         )
 }
 
@@ -716,7 +729,11 @@ impl PickerDelegate for ThemeSelectorDelegate {
                         })),
                 )
                 .child(h_flex().gap_2().children(compare_button).child(
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
                     Button::new("more-themes", t!("Install Themes")).on_click(cx.listener({
+=======
+                    Button::new("more-themes", "Install Themes").on_click(cx.listener({
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
                         move |_, _, window, cx| {
                             window.dispatch_action(
                                 Box::new(Extensions {

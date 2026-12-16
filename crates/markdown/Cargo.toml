@@ -29,6 +29,10 @@ language.workspace = true
 linkify.workspace = true
 log.workspace = true
 markup5ever_rcdom.workspace = true
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
+=======
+mermaid_render.workspace = true
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
 pulldown-cmark.workspace = true
 settings.workspace = true
 smallvec.workspace = true
@@ -49,6 +53,6 @@ image.workspace = true
 indoc.workspace = true
 language = { workspace = true, features = ["test-support"] }
 languages = { workspace = true, features = ["load-grammars"] }
-node_runtime.workspace = true
+managed_resources.workspace = true
 settings = { workspace = true, features = ["test-support"] }
 util = { workspace = true, features = ["test-support"] }

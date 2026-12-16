@@ -17,7 +17,11 @@ pub use release_channel::RELEASE_CHANNEL;
 use release_channel::ReleaseChannel;
 use sqlez::connection::SqliteError;
 use sqlez::domain::Migrator;
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
 use sqlez::migrations::{MigrationChangedError, UnknownMigrationsError};
+=======
+use sqlez::migrations::UnknownMigrationsError;
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
 use sqlez::thread_safe_connection::ThreadSafeConnection;
 use sqlez_macros::sql;
 use std::fs::create_dir_all;
@@ -161,10 +165,13 @@ pub fn file_db_failure() -> Option<FileDbFailure> {
         None
     }
 }
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
 
 /// Serializes opening on-disk databases so two openers cannot both move a broken
 /// database aside, which would move the fresh replacement created by the first.
 static DB_OPEN_LOCK: futures::lock::Mutex<()> = futures::lock::Mutex::new(());
+=======
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
 
 /// A type that can be used as a database scope for path construction.
 pub trait DbScope {
@@ -219,7 +226,21 @@ pub async fn open_db<M: Migrator + 'static>(
     let shared = scope.is_shared();
     let db_path = db_path(db_dir, scope);
 
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
     if let Some(connection) = open_or_recreate_main_db::<M>(&db_path, shared).await {
+=======
+    let connection = maybe!(async {
+        if let Some(parent) = db_path.parent() {
+            create_dir_all(parent)
+                .context("Could not create db directory")
+                .log_err()?;
+        }
+        open_main_db::<M>(&db_path, shared).await
+    })
+    .await;
+
+    if let Some(connection) = connection {
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
         return connection;
     }
 
@@ -230,6 +251,7 @@ pub async fn open_db<M: Migrator + 'static>(
     open_fallback_db::<M>().await
 }
 
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
 async fn open_or_recreate_main_db<M: Migrator>(
     db_path: &Path,
     shared: bool,
@@ -361,12 +383,25 @@ fn restore_moved_files(moved: &[(PathBuf, PathBuf)]) {
 }
 
 async fn open_main_db<M: Migrator>(db_path: &Path) -> anyhow::Result<ThreadSafeConnection> {
+=======
+async fn open_main_db<M: Migrator>(db_path: &Path, shared: bool) -> Option<ThreadSafeConnection> {
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
     log::trace!("Opening database {}", db_path.display());
     ThreadSafeConnection::builder::<M>(db_path.to_string_lossy().as_ref(), true)
         .with_db_initialization_query(DB_INITIALIZE_QUERY)
         .with_connection_initialize_query(CONNECTION_INITIALIZE_QUERY)
         .build()
         .await
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
+=======
+        .inspect_err(|error| {
+            // Only the release channel's database holds the workspace.
+            if !shared && error.is::<UnknownMigrationsError>() {
+                FILE_DB_MIGRATED_BY_NEWER_VERSION.store(true, Ordering::Release);
+            }
+        })
+        .log_err()
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
 }
 
 async fn open_fallback_db<M: Migrator>() -> ThreadSafeConnection {
@@ -457,7 +492,11 @@ mod tests {
     use sqlez::domain::Domain;
     use sqlez_macros::sql;
 
+<<<<<<< 962f2621c56bf4e1c34d989393e41126e2dd285a
     use crate::{FileDbFailure, GlobalDbScope, db_path, file_db_failure, open_db, open_or_recreate_main_db};
+=======
+    use crate::{FileDbFailure, GlobalDbScope, file_db_failure, open_db};
+>>>>>>> dcb5aa6aa19e1a581e31c101f535b5dd029b21bc
 
     // Test bad migration panics
     #[gpui::test]
