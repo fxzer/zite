@@ -23,19 +23,29 @@ async-tungstenite.workspace = true
 base64.workspace = true
 collections.workspace = true
 futures.workspace = true
+getrandom = { version = "0.4", features = ["sys_rng"] }
 gpui = { workspace = true, optional = true }
+gpui_util.workspace = true
 parking_lot.workspace = true
 proto.workspace = true
 rand.workspace = true
 rsa.workspace = true
 serde.workspace = true
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 sha2.workspace = true
 tracing = { version = "0.1.34", features = ["log"] }
 util.workspace = true
+=======
+serde_json.workspace = true
+strum.workspace = true
+tracing = { version = "0.1", default-features = false, features = ["std", "log"] }
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 zstd.workspace = true
 
 [dev-dependencies]
 collections = { workspace = true, features = ["test-support"] }
+ctor.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 proto = { workspace = true, features = ["test-support"] }
+rsa = { workspace = true, features = ["pkcs1v15"] }
 zlog.workspace = true

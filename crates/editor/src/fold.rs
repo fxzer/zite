@@ -664,6 +664,7 @@ impl Editor {
         self.scrollbar_marker_state.dirty = true;
         self.update_data_on_scroll(false, window, cx);
         self.folds_did_change(cx);
+        self.inlay_hint_visibility_changed(cx);
     }
 
     /// Removes any folds whose ranges intersect any of the given ranges.
@@ -678,6 +679,7 @@ impl Editor {
             map.unfold_intersecting(ranges.iter().cloned(), inclusive, cx);
         });
         self.folds_did_change(cx);
+        self.inlay_hint_visibility_changed(cx);
     }
 
     pub fn fold_buffer(&mut self, buffer_id: BufferId, cx: &mut Context<Self>) {
@@ -707,16 +709,21 @@ impl Editor {
         });
 
         let snapshot = self.display_snapshot(cx);
-        self.selections.change_with(&snapshot, |selections| {
+        let previous = self.selections.disjoint_anchors_arc();
+        let (changed, ()) = self.selections.change_with(&snapshot, |selections| {
             for buffer_id in ids_to_fold.iter().copied() {
                 selections.remove_selections_from_buffer(buffer_id);
             }
         });
+        if changed {
+            self.invalidate_add_selection_goals_after_change(Some(&previous));
+        }
 
         cx.emit(EditorEvent::BufferFoldToggled {
             ids: ids_to_fold,
             folded: true,
         });
+        self.inlay_hint_visibility_changed(cx);
         cx.notify();
     }
 
@@ -731,6 +738,7 @@ impl Editor {
             ids: vec![buffer_id],
             folded: false,
         });
+        self.inlay_hint_visibility_changed(cx);
         cx.notify();
     }
 
@@ -754,20 +762,6 @@ impl Editor {
             display_map.disable_header_for_buffer(buffer_id, cx);
         });
         cx.notify();
-    }
-
-    /// Removes any folds with the given ranges.
-    pub fn remove_folds_with_type<T: ToOffset + Clone>(
-        &mut self,
-        ranges: &[Range<T>],
-        type_id: TypeId,
-        auto_scroll: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.remove_folds_with(ranges, auto_scroll, cx, |map, cx| {
-            map.remove_folds_with_type(ranges.iter().cloned(), type_id, cx)
-        });
-        self.folds_did_change(cx);
     }
 
     pub fn update_renderer_widths(
@@ -863,6 +857,11 @@ impl Editor {
         let buffer_ids: HashSet<BufferId> = self
             .selections
             .disjoint_anchor_ranges()
+            .chain(
+                self.selections
+                    .pending_anchor()
+                    .map(|selection| selection.range()),
+            )
             .flat_map(|range| snapshot.buffer_ids_for_range(range))
             .collect();
         for buffer_id in buffer_ids {

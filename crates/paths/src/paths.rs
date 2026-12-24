@@ -320,6 +320,7 @@ pub fn agents_file() -> &'static PathBuf {
     AGENTS_FILE.get_or_init(|| config_dir().join("AGENTS.md"))
 }
 
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 /// User-facing display form of the user-global `AGENTS.md` file path —
 /// i.e. what a human should see in messages and prompts, with the
 /// platform's native path separator and home/config directory shorthand.
@@ -336,6 +337,8 @@ pub const GLOBAL_AGENTS_FILE_DISPLAY: &str =
 pub const GLOBAL_AGENTS_FILE_DISPLAY: &str =
     const_format::concatcp!("~/.config/", APP_NAME_LOWERCASE, "/AGENTS.md");
 
+=======
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 /// Returns the path to the extensions directory.
 ///
 /// This is where installed extensions are stored.
@@ -388,6 +391,7 @@ pub fn prompts_dir() -> &'static PathBuf {
     })
 }
 
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 /// Returns the path to the prompt templates directory.
 ///
 /// This is where the prompt templates for core features can be overridden with templates.
@@ -415,6 +419,8 @@ pub fn prompt_overrides_dir(repo_path: Option<&Path>) -> PathBuf {
         .clone()
 }
 
+=======
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 /// Returns the path to the languages directory.
 ///
 /// This is where language servers are downloaded to for languages built-in to Zite.
@@ -457,7 +463,11 @@ pub fn remote_servers_dir() -> &'static PathBuf {
     REMOTE_SERVERS_DIR.get_or_init(|| data_dir().join("remote_servers"))
 }
 
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 /// Returns the relative path to a `.zite` folder within a project.
+=======
+/// Returns the relative path to a `.zed` folder within a project.
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 pub fn local_settings_folder_name() -> &'static str {
     ".zite"
 }

@@ -14,7 +14,8 @@
       "cmd-shift-space": "editor::ShowSignatureHelp", // Trigger Parameter Hints
       "ctrl-shift-cmd-right": "editor::SelectLargerSyntaxNode", // Expand AST Selection
       "ctrl-shift-cmd-left": "editor::SelectSmallerSyntaxNode", // Shrink AST Selection
-      "cmd-k cmd-c": ["editor::ToggleComments", { "advance_downwards": false }], // Add Line Comment (closest analog)
+      "cmd-k cmd-c": ["editor::ToggleComments", { "advance_downwards": false, "comment_empty_lines": false }], // Add Line Comment (closest analog)
+      "cmd-/": ["editor::ToggleComments", { "advance_downwards": false, "comment_empty_lines": false }],
       "cmd-k f12": "editor::GoToDefinitionSplit", // Open Definition to the Side
     },
   },
@@ -28,6 +29,7 @@
     },
   },
   {
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
     "context": "Terminal",
     "use_key_equivalents": true,
     "bindings": {
@@ -36,6 +38,9 @@
   },
   {
     "context": "BufferSearchBar || ProjectSearchBar || SearchPanel",
+=======
+    "context": "BufferSearchBar || ProjectSearchBar",
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
     "use_key_equivalents": true,
     "bindings": {
       "alt-cmd-r": "search::ToggleRegex", // Toggle Find Regex

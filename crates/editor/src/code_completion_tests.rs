@@ -559,7 +559,11 @@ async fn filter_matches(
     completions: &Vec<Completion>,
     cx: &mut TestAppContext,
 ) -> Vec<StringMatch> {
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
     let candidates: Arc<[StringMatchCandidate]> = completions
+=======
+    let candidates = completions
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
         .iter()
         .enumerate()
         .map(|(id, completion)| StringMatchCandidate::new(id, completion.filter_text()))
@@ -567,12 +571,16 @@ async fn filter_matches(
     let cancel_flag = Arc::new(AtomicBool::new(false));
     let background_executor = cx.executor();
     fuzzy::match_strings(
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
         &candidates,
+=======
+        Arc::new(candidates),
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
         query,
         query.chars().any(|c| c.is_uppercase()),
         false,
         100,
-        &cancel_flag,
+        cancel_flag,
         background_executor,
     )
     .await

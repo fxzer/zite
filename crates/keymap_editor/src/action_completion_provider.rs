@@ -1,5 +1,11 @@
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 use collections::{HashMap, HashSet};
 use command_palette;
+=======
+use std::sync::Arc;
+
+use collections::HashMap;
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 use editor::{CompletionProvider, Editor};
 use fuzzy::StringMatchCandidate;
 use gpui::{Context, Entity, SharedString, Window};
@@ -7,9 +13,14 @@ use language::{self, ToOffset};
 use project::{self, CompletionDisplayOptions};
 
 pub struct ActionCompletionProvider {
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
     action_names: Vec<&'static str>,
     humanized_names: HashMap<&'static str, SharedString>,
     localized_names: HashMap<&'static str, SharedString>,
+=======
+    action_names: Arc<Vec<&'static str>>,
+    candidates: Arc<Vec<StringMatchCandidate>>,
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 }
 
 impl ActionCompletionProvider {
@@ -17,6 +28,7 @@ impl ActionCompletionProvider {
         action_names: Vec<&'static str>,
         humanized_names: HashMap<&'static str, SharedString>,
     ) -> Self {
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
         let localized_names = action_names
             .iter()
             .filter_map(|&name| {
@@ -28,6 +40,19 @@ impl ActionCompletionProvider {
             action_names,
             humanized_names,
             localized_names,
+=======
+        let candidates = action_names
+            .iter()
+            .enumerate()
+            .map(|(index, &name)| {
+                let humanized = humanized_names.get(name).map(AsRef::as_ref).unwrap_or(name);
+                StringMatchCandidate::new(index, humanized)
+            })
+            .collect();
+        Self {
+            action_names: Arc::new(action_names),
+            candidates: Arc::new(candidates),
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
         }
     }
 }
@@ -59,6 +84,7 @@ impl CompletionProvider for ActionCompletionProvider {
         let query: String = snapshot.text_for_range(replace_range.clone()).collect();
         let normalized_query = command_palette::normalize_action_query(&query);
 
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
         let mut candidates = Vec::with_capacity(self.action_names.len());
         for (ix, &name) in self.action_names.iter().enumerate() {
             let humanized = self
@@ -86,6 +112,21 @@ impl CompletionProvider for ActionCompletionProvider {
                 true,
                 candidates.len(),
                 &Default::default(),
+=======
+        let executor = cx.background_executor().clone();
+        let executor_for_fuzzy = executor.clone();
+        let action_names = self.action_names.clone();
+        let candidates = self.candidates.clone();
+
+        executor.spawn(async move {
+            let matches = fuzzy::match_strings(
+                candidates,
+                &normalized_query,
+                true,
+                true,
+                action_names.len(),
+                Default::default(),
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
                 executor_for_fuzzy,
             )
             .await;
@@ -93,10 +134,11 @@ impl CompletionProvider for ActionCompletionProvider {
             matches.retain(|string_match| matched_actions.insert(string_match.candidate_id));
 
             let completions: Vec<project::Completion> = matches
-                .iter()
+                .into_iter()
                 .take(50)
                 .map(|m| {
                     let action_name = action_names[m.candidate_id];
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
                     let label = localized_names
                         .get(action_name)
                         .or_else(|| humanized_names.get(action_name))
@@ -106,6 +148,11 @@ impl CompletionProvider for ActionCompletionProvider {
                     project::Completion {
                         replace_range: replace_range.clone(),
                         label: language::CodeLabel::plain(label.to_string(), None),
+=======
+                    project::Completion {
+                        replace_range: replace_range.clone(),
+                        label: language::CodeLabel::plain(m.string, None),
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
                         new_text: action_name.to_string(),
                         documentation: None,
                         source: project::CompletionSource::Custom,

@@ -6,7 +6,10 @@ edition.workspace = true
 license = "GPL-3.0-or-later"
 
 [features]
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 default = []
+=======
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 test-support = []
 
 [dependencies]
@@ -14,7 +17,11 @@ file_icons.workspace = true
 futures.workspace = true
 fuzzy.workspace = true
 gpui.workspace = true
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 i18n.workspace = true
+=======
+menu.workspace = true
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 picker.workspace = true
 project.workspace = true
 serde.workspace = true
@@ -38,3 +45,4 @@ workspace = true
 
 [lib]
 path = "src/open_path_prompt.rs"
+doctest = false

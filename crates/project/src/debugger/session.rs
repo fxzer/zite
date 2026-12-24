@@ -41,8 +41,12 @@ use gpui::{
     Task, TaskExt, WeakEntity,
 };
 use http_client::HttpClient;
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 use i18n::t;
 use node_runtime::NodeRuntime;
+=======
+use managed_resources::ManagedResourceStore;
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 use remote::RemoteClient;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -706,7 +710,7 @@ pub struct Session {
     child_session_ids: HashSet<SessionId>,
     parent_session: Option<Entity<Session>>,
     output_token: OutputToken,
-    output: Box<circular_buffer::CircularBuffer<MAX_TRACKED_OUTPUT_EVENTS, dap::OutputEvent>>,
+    output: VecDeque<dap::OutputEvent>,
     watchers: HashMap<SharedString, Watcher>,
     is_session_terminated: bool,
     requests: TypeIdHashMap<HashMap<RequestSlot, Shared<Task<Option<()>>>>>,
@@ -720,7 +724,7 @@ pub struct Session {
     memory: memory::Memory,
     quirks: SessionQuirks,
     remote_client: Option<Entity<RemoteClient>>,
-    node_runtime: Option<NodeRuntime>,
+    node_runtime: Option<Entity<ManagedResourceStore>>,
     http_client: Option<Arc<dyn HttpClient>>,
     companion_port: Option<u16>,
 }
@@ -847,7 +851,7 @@ impl Session {
         task_context: SharedTaskContext,
         quirks: SessionQuirks,
         remote_client: Option<Entity<RemoteClient>>,
-        node_runtime: Option<NodeRuntime>,
+        node_runtime: Option<Entity<ManagedResourceStore>>,
         http_client: Option<Arc<dyn HttpClient>>,
         cx: &mut App,
     ) -> Entity<Self> {
@@ -886,7 +890,7 @@ impl Session {
                 capabilities: Capabilities::default(),
                 watchers: HashMap::default(),
                 output_token: OutputToken(0),
-                output: circular_buffer::CircularBuffer::boxed(),
+                output: VecDeque::with_capacity(MAX_TRACKED_OUTPUT_EVENTS),
                 requests: Default::default(),
                 background_tasks: Vec::default(),
                 restart_task: None,
@@ -1805,6 +1809,9 @@ impl Session {
     }
 
     fn push_output(&mut self, event: OutputEvent) {
+        if self.output.len() == MAX_TRACKED_OUTPUT_EVENTS {
+            self.output.pop_front();
+        }
         self.output.push_back(event);
         self.output_token.0 += 1;
     }
@@ -2105,10 +2112,6 @@ impl Session {
         self.send_data_breakpoints(cx);
     }
 
-    pub fn breakpoints_enabled(&self) -> bool {
-        self.ignore_breakpoints
-    }
-
     pub fn loaded_sources(&mut self, cx: &mut Context<Self>) -> &[Source] {
         self.fetch(
             dap_command::LoadedSourcesCommand,
@@ -2400,8 +2403,6 @@ impl Session {
     ) {
         self.select_historic_snapshot(None, cx);
 
-        let supports_single_thread_execution_requests =
-            self.capabilities.supports_single_thread_execution_requests;
         let supports_stepping_granularity = self
             .capabilities
             .supports_stepping_granularity
@@ -2411,7 +2412,7 @@ impl Session {
             inner: StepCommand {
                 thread_id: thread_id.0,
                 granularity: supports_stepping_granularity.then(|| granularity),
-                single_thread: supports_single_thread_execution_requests,
+                single_thread: None,
             },
         };
 
@@ -2432,8 +2433,6 @@ impl Session {
     ) {
         self.select_historic_snapshot(None, cx);
 
-        let supports_single_thread_execution_requests =
-            self.capabilities.supports_single_thread_execution_requests;
         let supports_stepping_granularity = self
             .capabilities
             .supports_stepping_granularity
@@ -2443,7 +2442,7 @@ impl Session {
             inner: StepCommand {
                 thread_id: thread_id.0,
                 granularity: supports_stepping_granularity.then(|| granularity),
-                single_thread: supports_single_thread_execution_requests,
+                single_thread: None,
             },
         };
 
@@ -2464,8 +2463,6 @@ impl Session {
     ) {
         self.select_historic_snapshot(None, cx);
 
-        let supports_single_thread_execution_requests =
-            self.capabilities.supports_single_thread_execution_requests;
         let supports_stepping_granularity = self
             .capabilities
             .supports_stepping_granularity
@@ -2475,7 +2472,7 @@ impl Session {
             inner: StepCommand {
                 thread_id: thread_id.0,
                 granularity: supports_stepping_granularity.then(|| granularity),
-                single_thread: supports_single_thread_execution_requests,
+                single_thread: None,
             },
         };
 
@@ -2496,8 +2493,6 @@ impl Session {
     ) {
         self.select_historic_snapshot(None, cx);
 
-        let supports_single_thread_execution_requests =
-            self.capabilities.supports_single_thread_execution_requests;
         let supports_stepping_granularity = self
             .capabilities
             .supports_stepping_granularity
@@ -2507,7 +2502,7 @@ impl Session {
             inner: StepCommand {
                 thread_id: thread_id.0,
                 granularity: supports_stepping_granularity.then(|| granularity),
-                single_thread: supports_single_thread_execution_requests,
+                single_thread: None,
             },
         };
 
@@ -2703,11 +2698,121 @@ impl Session {
         })
     }
 
+    pub fn evaluate_hover_expression(
+        &self,
+        stack_frame_id: StackFrameId,
+        expression: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<dap::EvaluateResponse>> {
+        cx.spawn(async move |session, cx| {
+            let hover_eval_task = session.read_with(cx, |session, _| {
+                session.state.request_dap(EvaluateCommand {
+                    expression: expression.clone(),
+                    frame_id: Some(stack_frame_id),
+                    source: None,
+                    context: Some(EvaluateArgumentsContext::Hover),
+                })
+            }).ok()?;
+
+            match hover_eval_task.await {
+                Ok(response) => Some(response),
+                Err(error) => {
+                    log::debug!(
+                        "Falling back to EvaluateArgumentsContext::Variables after hover evaluation failed: {error:#}"
+                    );
+
+                    let variables_eval_task = session.read_with(cx, |session, _| {
+                        session.state.request_dap(EvaluateCommand {
+                            expression,
+                            frame_id: Some(stack_frame_id),
+                            source: None,
+                            context: Some(EvaluateArgumentsContext::Variables),
+                        })
+                    }).ok()?;
+
+                    variables_eval_task.await.log_err()
+                }
+            }
+        })
+    }
+
+    pub fn load_hover_children(
+        &self,
+        variables_reference: VariableReference,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Vec<dap::Variable>>> {
+        if let Some(cached_variables) = self
+            .session_state()
+            .variables
+            .get(&variables_reference)
+            .cloned()
+        {
+            return Task::ready(Ok(cached_variables));
+        }
+
+        cx.spawn(async move |session, cx| {
+            let request = session.read_with(cx, |session, _| {
+                session.state.request_dap(VariablesCommand {
+                    variables_reference,
+                    filter: None,
+                    start: None,
+                    count: None,
+                    format: None,
+                })
+            })?;
+
+            let mut variables = request.await?;
+
+            session.update(cx, |session, cx| {
+                session.normalize_variables(&mut variables);
+                session
+                    .active_snapshot
+                    .variables
+                    .insert(variables_reference, variables.clone());
+                cx.emit(SessionEvent::Variables);
+                cx.emit(SessionEvent::InvalidateInlineValue);
+            })?;
+
+            Ok(variables)
+        })
+    }
+
+    fn normalize_variables(&self, variables: &mut [dap::Variable]) {
+        if self.adapter.0.as_ref() == "Debugpy" {
+            for variable in variables.iter_mut() {
+                if variable.type_ == Some("str".into()) {
+                    // Debugpy returns Python repr() escaping for string variables.
+                    let mut unescaped = String::with_capacity(variable.value.len());
+                    let mut chars = variable.value.chars();
+                    while let Some(character) = chars.next() {
+                        if character != '\\' {
+                            unescaped.push(character);
+                        } else {
+                            match chars.next() {
+                                Some('\\') => unescaped.push('\\'),
+                                Some('n') => unescaped.push('\n'),
+                                Some('t') => unescaped.push('\t'),
+                                Some('r') => unescaped.push('\r'),
+                                Some('\'') => unescaped.push('\''),
+                                Some('"') => unescaped.push('"'),
+                                Some(character) => {
+                                    unescaped.push('\\');
+                                    unescaped.push(character);
+                                }
+                                None => {}
+                            }
+                        }
+                    }
+                    variable.value = unescaped;
+                }
+            }
+        }
+    }
+
     pub fn refresh_watchers(&mut self, frame_id: u64, cx: &mut Context<Self>) {
         let watches = self.watchers.clone();
         for (_, watch) in watches.into_iter() {
-            self.add_watcher(watch.expression.clone(), frame_id, cx)
-                .detach();
+            self.add_watcher(watch.expression, frame_id, cx).detach();
         }
     }
 
@@ -2735,35 +2840,7 @@ impl Session {
                     return;
                 };
 
-                if this.adapter.0.as_ref() == "Debugpy" {
-                    for variable in variables.iter_mut() {
-                        if variable.type_ == Some("str".into()) {
-                            // reverse Python repr() escaping
-                            let mut unescaped = String::with_capacity(variable.value.len());
-                            let mut chars = variable.value.chars();
-                            while let Some(c) = chars.next() {
-                                if c != '\\' {
-                                    unescaped.push(c);
-                                } else {
-                                    match chars.next() {
-                                        Some('\\') => unescaped.push('\\'),
-                                        Some('n') => unescaped.push('\n'),
-                                        Some('t') => unescaped.push('\t'),
-                                        Some('r') => unescaped.push('\r'),
-                                        Some('\'') => unescaped.push('\''),
-                                        Some('"') => unescaped.push('"'),
-                                        Some(c) => {
-                                            unescaped.push('\\');
-                                            unescaped.push(c);
-                                        }
-                                        None => {}
-                                    }
-                                }
-                            }
-                            variable.value = unescaped;
-                        }
-                    }
-                }
+                this.normalize_variables(&mut variables);
 
                 this.active_snapshot
                     .variables
@@ -2892,6 +2969,38 @@ impl Session {
         })
     }
 
+    /// Evaluates an expression to obtain its full value for copying.
+    pub fn evaluate_variable_value(
+        &mut self,
+        expression: String,
+        frame_id: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<String>> {
+        let context = if self
+            .capabilities
+            .supports_clipboard_context
+            .unwrap_or_default()
+        {
+            EvaluateArgumentsContext::Clipboard
+        } else {
+            EvaluateArgumentsContext::Variables
+        };
+        let request = self.request(
+            EvaluateCommand {
+                expression,
+                frame_id,
+                context: Some(context),
+                source: None,
+            },
+            |_, response, _| response.ok(),
+            cx,
+        );
+        cx.background_spawn(async move {
+            let response = request.await?;
+            Some(response.result)
+        })
+    }
+
     pub fn location(
         &mut self,
         reference: u64,
@@ -3014,7 +3123,9 @@ impl Session {
                 if let Some(companion_port) = this.read_with(cx, |this, _| this.companion_port)? {
                     companion_port
                 } else {
-                    let task = cx.spawn(async move |cx| spawn_companion(node_runtime, cx).await);
+                    let source = this.entity_id();
+                    let task =
+                        cx.spawn(async move |cx| spawn_companion(node_runtime, source, cx).await);
                     match task.await {
                         Ok((port, child)) => {
                             companion_process = Some(child);
@@ -3181,15 +3292,27 @@ struct KillCompanionBrowserParams {
 }
 
 async fn spawn_companion(
-    node_runtime: NodeRuntime,
+    node_runtime: Entity<ManagedResourceStore>,
+    source: gpui::EntityId,
     cx: &mut AsyncApp,
 ) -> Result<(u16, util::command::Child)> {
-    let binary_path = node_runtime
-        .binary_path()
-        .await
-        .context("getting node path")?;
+    let binary_path = ManagedResourceStore::execute::<node_runtime::Npm, _>(
+        &node_runtime,
+        "node".into(),
+        node_runtime::NodeBinaryPath,
+        managed_resources::ResourceExecutionBill {
+            root: managed_resources::ExecutionBillRoot::Debugger {
+                name: "JavaScript".into(),
+            },
+            reasoning: vec!["Start the browser debug companion".into()],
+            source: Some(source),
+        },
+        cx,
+    )
+    .await?
+    .context("getting node path")?;
     let path = cx
-        .spawn(async move |cx| get_or_install_companion(node_runtime, cx).await)
+        .spawn(async move |cx| get_or_install_companion(node_runtime, source, cx).await)
         .await?;
     log::info!("will launch js-debug-companion version {path:?}");
 
@@ -3220,19 +3343,39 @@ async fn spawn_companion(
     Ok((port, child))
 }
 
-async fn get_or_install_companion(node: NodeRuntime, cx: &mut AsyncApp) -> Result<PathBuf> {
+async fn get_or_install_companion(
+    node: Entity<ManagedResourceStore>,
+    source: gpui::EntityId,
+    cx: &mut AsyncApp,
+) -> Result<PathBuf> {
     const PACKAGE_NAME: &str = "@zed-industries/js-debug-companion-cli";
 
-    async fn install_latest_version(dir: PathBuf, node: NodeRuntime) -> Result<PathBuf> {
+    async fn install_latest_version(
+        dir: PathBuf,
+        node: Entity<ManagedResourceStore>,
+        bill: managed_resources::ResourceExecutionBill,
+        cx: &mut AsyncApp,
+    ) -> Result<PathBuf> {
         let temp_dir = tempfile::tempdir().context("creating temporary directory")?;
-        node.npm_install_latest_packages(temp_dir.path(), &[PACKAGE_NAME])
-            .await
-            .context("installing latest companion package")?;
-        let version = node
-            .npm_package_installed_version(temp_dir.path(), PACKAGE_NAME)
-            .await
-            .context("getting installed companion version")?
-            .context("companion was not installed")?;
+        ManagedResourceStore::execute::<node_runtime::Npm, _>(
+            &node,
+            "node".into(),
+            node_runtime::InstallNpmPackages {
+                directory: temp_dir.path().to_path_buf(),
+                packages: vec![(PACKAGE_NAME.into(), "latest".into())],
+            },
+            bill.clone(),
+            cx,
+        )
+        .await?
+        .context("installing latest companion package")?;
+        let version =
+            ManagedResourceStore::acquire::<node_runtime::Npm>(&node, "node".into(), bill, cx)
+                .await?
+                .installed_package_version(temp_dir.path(), PACKAGE_NAME)
+                .await
+                .context("getting installed companion version")?
+                .context("companion was not installed")?;
         let version_folder = dir.join(version.to_string());
         smol::fs::rename(temp_dir.path(), &version_folder)
             .await
@@ -3241,10 +3384,9 @@ async fn get_or_install_companion(node: NodeRuntime, cx: &mut AsyncApp) -> Resul
     }
 
     let dir = paths::debug_adapters_dir().join("js-debug-companion");
-    let (latest_installed_version, latest_version) = cx
+    let latest_installed_version = cx
         .background_spawn({
             let dir = dir.clone();
-            let node = node.clone();
             async move {
                 smol::fs::create_dir_all(&dir)
                     .await
@@ -3267,26 +3409,49 @@ async fn get_or_install_companion(node: NodeRuntime, cx: &mut AsyncApp) -> Resul
                     })
                     .max_by_key(|(_, version)| version.clone());
 
-                let latest_version = node
-                    .npm_package_latest_version(PACKAGE_NAME)
-                    .await
-                    .log_err();
-                anyhow::Ok((latest_installed_version, latest_version))
+                anyhow::Ok(latest_installed_version)
             }
         })
         .await?;
+
+    let bill = managed_resources::ResourceExecutionBill {
+        root: managed_resources::ExecutionBillRoot::Debugger {
+            name: "JavaScript".into(),
+        },
+        reasoning: vec!["Set up the browser debug companion".into()],
+        source: Some(source),
+    };
+    let latest_version = ManagedResourceStore::execute::<node_runtime::Npm, _>(
+        &node,
+        "node".into(),
+        node_runtime::LatestNpmPackageVersion {
+            package: PACKAGE_NAME.into(),
+            requirement: None,
+        },
+        bill.clone(),
+        cx,
+    )
+    .await;
+    let latest_version = match latest_version {
+        Err(managed_resources::ResourceAccessError::CommandDenied(_))
+            if latest_installed_version.is_some() =>
+        {
+            None
+        }
+        result => result?.log_err(),
+    };
 
     let path = if let Some((installed_path, installed_version)) = latest_installed_version {
         if let Some(latest_version) = latest_version
             && latest_version != installed_version
         {
-            cx.background_spawn(install_latest_version(dir.clone(), node.clone()))
-                .detach();
+            let update =
+                cx.spawn(async move |cx| install_latest_version(dir, node, bill, cx).await);
+            cx.update(|cx| update.detach_and_log_err(cx));
         }
         Ok(installed_path)
     } else {
-        cx.background_spawn(install_latest_version(dir.clone(), node.clone()))
-            .await
+        install_latest_version(dir, node, bill, cx).await
     };
 
     Ok(path?

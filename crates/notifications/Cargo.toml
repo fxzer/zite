@@ -14,7 +14,10 @@ doctest = false
 
 [features]
 test-support = [
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 
+=======
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
     "gpui/test-support",
     "rpc/test-support",
 ]
@@ -35,10 +38,7 @@ workspace.workspace = true
 zite_actions.workspace = true
 
 [dev-dependencies]
-client = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
-rpc = { workspace = true, features = ["test-support"] }
-util = { workspace = true, features = ["test-support"] }
 
 [package.metadata.cargo-shear]
 ignored = ["component"]

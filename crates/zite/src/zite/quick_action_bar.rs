@@ -9,9 +9,9 @@ use editor::actions::{
 use editor::code_context_menus::{CodeContextMenu, ContextMenuOrigin};
 use editor::{Editor, EditorSettings};
 use gpui::{
-    Action, Anchor, AnchoredPositionMode, ClickEvent, Context, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, InteractiveElement, ParentElement, Render, Styled, Subscription,
-    WeakEntity, Window, anchored, deferred, point,
+    Action, Anchor, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, ParentElement, Render, Styled, Subscription, WeakEntity, Window, anchored,
+    deferred,
 };
 use i18n::t;
 use project::project_settings::{DiagnosticSeverity, ProjectSettings};
@@ -25,7 +25,11 @@ use workspace::item::ItemBufferKind;
 use workspace::{
     ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView, Workspace, item::ItemHandle,
 };
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1:crates/zite/src/zite/quick_action_bar.rs
 use zite_actions::outline::ToggleOutline;
+=======
+use zed_actions::{agent::AddSelectionToThread, outline::ToggleOutline};
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0:crates/zed/src/zed/quick_action_bar.rs
 
 const MAX_CODE_ACTION_MENU_LINES: u32 = 16;
 
@@ -123,7 +127,11 @@ impl Render for QuickActionBar {
                 !self.buffer_search_bar.read(cx).is_dismissed(),
                 Box::new(buffer_search::Deploy::find()),
                 focus_handle,
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1:crates/zite/src/zite/quick_action_bar.rs
                 t!("Buffer Search"),
+=======
+                "Buffer Search",
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0:crates/zed/src/zed/quick_action_bar.rs
                 {
                     let buffer_search_bar = self.buffer_search_bar.clone();
                     move |_, window, cx| {
@@ -193,13 +201,19 @@ impl Render for QuickActionBar {
                         }),
                 )
                 .children(code_action_element.map(|menu| {
-                    deferred(
-                        anchored()
-                            .position_mode(AnchoredPositionMode::Local)
-                            .position(point(px(20.), px(20.)))
-                            .anchor(Anchor::TopRight)
-                            .child(menu),
-                    )
+                    // Anchored uses its own layout origin; this zero-sized child pins that
+                    // origin to the button's bottom-right corner.
+                    div()
+                        .absolute()
+                        .top_full()
+                        .right_0()
+                        .size_0()
+                        .child(deferred(
+                            anchored()
+                                .anchor(Anchor::TopRight)
+                                .snap_to_window_with_margin(px(8.))
+                                .child(menu),
+                        ))
                 }))
         });
 
@@ -224,6 +238,7 @@ impl Render for QuickActionBar {
                 .anchor(Anchor::TopRight)
                 .menu(move |window, cx| {
                     let focus = focus.clone();
+                    let disable_ai = DisableAiSettings::get_global(cx).disable_ai;
                     let menu = ContextMenu::build(window, cx, move |menu, _, _| {
                         menu.context(focus.clone())
                             .action(t!("Select All"), Box::new(SelectAll))

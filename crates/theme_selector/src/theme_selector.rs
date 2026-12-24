@@ -11,7 +11,11 @@ use i18n::t;
 use picker::{Picker, PickerDelegate};
 use settings::{Settings, SettingsStore, update_settings_file};
 use std::{rc::Rc, sync::Arc};
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 use theme::{Appearance, SystemAppearance, Theme, ThemeMeta, ThemeRegistry};
+=======
+use theme::{Appearance, SystemAppearance, Theme, ThemeRegistry};
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 use theme_settings::{
     ThemeAppearanceMode, ThemeName, ThemeSelection, ThemeSettings, appearance_to_mode,
 };
@@ -155,7 +159,7 @@ impl ThemeSelector {
 
 struct ThemeSelectorDelegate {
     fs: Arc<dyn Fs>,
-    themes: Vec<ThemeMeta>,
+    candidates: Arc<Vec<StringMatchCandidate>>,
     matches: Vec<StringMatch>,
     /// The theme that was selected before the `ThemeSelector` menu was opened.
     ///
@@ -223,14 +227,20 @@ impl ThemeSelectorDelegate {
             .iter()
             .position(|meta| meta.name == original_theme.name);
 
-        let matches: Vec<StringMatch> = themes
+        let candidates = Arc::new(
+            themes
+                .iter()
+                .enumerate()
+                .map(|(id, meta)| StringMatchCandidate::new(id, &meta.name))
+                .collect::<Vec<_>>(),
+        );
+        let matches: Vec<StringMatch> = candidates
             .iter()
-            .enumerate()
-            .map(|(id, meta)| StringMatch {
-                candidate_id: id,
+            .map(|candidate| StringMatch {
+                candidate_id: candidate.id,
                 score: 0.0,
                 positions: Default::default(),
-                string: meta.name.to_string(),
+                string: candidate.string.clone(),
             })
             .collect();
 
@@ -242,7 +252,7 @@ impl ThemeSelectorDelegate {
 
         Self {
             fs,
-            themes,
+            candidates,
             matches,
             original_theme_selection,
             original_system_appearance,
@@ -369,7 +379,11 @@ impl ThemeSelectorDelegate {
 /// before the selector was opened, just like holding `alt` does.
 pub(crate) fn render_compare_button(
     set_compare_button_held: impl Fn(bool, &mut App) + 'static,
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
     _cx: &App,
+=======
+    cx: &App,
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 ) -> impl IntoElement {
     let set_compare_button_held = Rc::new(set_compare_button_held);
 
@@ -411,10 +425,19 @@ pub(crate) fn render_compare_button(
         .child(
             div()
                 .debug_selector(|| "compare-theme-button".to_string())
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
                 .child(
                     Button::new("compare-theme", t!("Compare"))
                         .key_binding(KeyBinding::from_keystrokes([alt_keystroke].into())),
                 ),
+=======
+                .child(Button::new("compare-theme", "Compare").key_binding(
+                    KeyBinding::from_keystrokes(
+                        [alt_keystroke].into(),
+                        KeyBinding::is_vim_mode(cx),
+                    ),
+                )),
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
         )
 }
 
@@ -587,37 +610,19 @@ impl PickerDelegate for ThemeSelectorDelegate {
         cx: &mut Context<Picker<ThemeSelectorDelegate>>,
     ) -> gpui::Task<()> {
         let background = cx.background_executor().clone();
-        let candidates = self
-            .themes
-            .iter()
-            .enumerate()
-            .map(|(id, meta)| StringMatchCandidate::new(id, &meta.name))
-            .collect::<Vec<_>>();
+        let candidates = self.candidates.clone();
 
         cx.spawn_in(window, async move |this, cx| {
-            let matches = if query.is_empty() {
-                candidates
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, candidate)| StringMatch {
-                        candidate_id: index,
-                        string: candidate.string,
-                        positions: Vec::new(),
-                        score: 0.0,
-                    })
-                    .collect()
-            } else {
-                match_strings(
-                    &candidates,
-                    &query,
-                    false,
-                    true,
-                    100,
-                    &Default::default(),
-                    background,
-                )
-                .await
-            };
+            let matches = match_strings(
+                candidates,
+                &query,
+                false,
+                true,
+                100,
+                Default::default(),
+                background,
+            )
+            .await;
 
             this.update(cx, |this, cx| {
                 this.delegate.matches = matches;
@@ -716,7 +721,11 @@ impl PickerDelegate for ThemeSelectorDelegate {
                         })),
                 )
                 .child(h_flex().gap_2().children(compare_button).child(
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
                     Button::new("more-themes", t!("Install Themes")).on_click(cx.listener({
+=======
+                    Button::new("more-themes", "Install Themes").on_click(cx.listener({
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
                         move |_, _, window, cx| {
                             window.dispatch_action(
                                 Box::new(Extensions {

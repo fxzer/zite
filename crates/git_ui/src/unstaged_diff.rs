@@ -58,7 +58,11 @@ impl DiffHunkRenderer for UnstagedDiffHunkRenderer {
         let controls = h_flex()
             .gap_0p5()
             .child(
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
                 Button::new(("stage", row as u64), t!("Stage"))
+=======
+                Button::new(("stage", row as u64), "Stage")
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
                     .size(ButtonSize::Compact)
                     .alpha(if status.is_pending() { 0.66 } else { 1.0 })
                     .tooltip(Tooltip::text(t!("Stage Hunk")))
@@ -77,9 +81,15 @@ impl DiffHunkRenderer for UnstagedDiffHunkRenderer {
                     }),
             )
             .child(
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
                 Button::new(("restore", row as u64), t!("Restore"))
                     .size(ButtonSize::Compact)
                     .tooltip(Tooltip::text(t!("Restore Hunk")))
+=======
+                Button::new(("restore", row as u64), "Restore")
+                    .size(ButtonSize::Compact)
+                    .tooltip(Tooltip::text("Restore Hunk"))
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
                     .on_click({
                         let editor = editor.clone();
                         let hunk_range = hunk_range_for_restore;

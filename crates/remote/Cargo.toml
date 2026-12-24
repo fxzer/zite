@@ -24,29 +24,30 @@ askpass.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 collections.workspace = true
-fs.workspace = true
+fs = { workspace = true, optional = true }
 futures.workspace = true
 gpui.workspace = true
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 i18n.workspace = true
 log.workspace = true
+=======
+log = { workspace = true, features = ["kv_unstable_std"] }
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 parking_lot.workspace = true
 paths.workspace = true
-prost.workspace = true
 release_channel.workspace = true
 rpc = { workspace = true, features = ["gpui"] }
 schemars.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-settings.workspace = true
+settings_content.workspace = true
 smol.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-urlencoding.workspace = true
 util.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 which.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-fs = { workspace = true, features = ["test-support"] }
-util = { workspace = true, features = ["test-support"] }

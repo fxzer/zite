@@ -1,7 +1,11 @@
 use std::{collections::HashSet, sync::Arc};
 
 use futures::future::{FutureExt, Shared};
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 use fuzzy_nucleo::{Case, LengthPenalty, StringMatchCandidate, match_strings};
+=======
+use fuzzy_nucleo::{StringMatchCandidate, match_strings};
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 use gpui::{
     App, Context, DismissEvent, Entity, ParentElement, SharedString, Task, WeakEntity, Window,
     actions,
@@ -156,6 +160,7 @@ impl PickerDelegate for ProjectBookmarksDelegate {
                 .map(|(i, bookmark)| StringMatchCandidate::new(i, &bookmark.label))
                 .collect();
 
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
             let matches = match_strings(
                 candidates.as_slice(),
                 &query,
@@ -163,6 +168,9 @@ impl PickerDelegate for ProjectBookmarksDelegate {
                 LengthPenalty::On,
                 candidates.len(),
             );
+=======
+            let matches = match_strings(candidates.as_slice(), &query, Default::default());
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 
             picker
                 .update(cx, |picker, cx| {
@@ -615,8 +623,17 @@ mod tests {
         assert_active_pane_items_len(&workspace, 3, cx);
     }
 
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
     fn init_test(cx: &mut TestAppContext) -> std::sync::Arc<AppState> {
         zlog::init_test();
+=======
+    #[ctor::ctor(unsafe)]
+    fn init_logger() {
+        zlog::init_test();
+    }
+
+    fn init_test(cx: &mut TestAppContext) -> std::sync::Arc<AppState> {
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
         cx.update(|cx| {
             let state = AppState::test(cx);
             theme_settings::init(theme::LoadThemes::JustBase, cx);

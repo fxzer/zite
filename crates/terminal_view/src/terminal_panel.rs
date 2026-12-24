@@ -156,6 +156,37 @@ impl TerminalPanel {
                 let right_children = h_flex()
                     .gap(DynamicSpacing::Base02.rems(cx))
                     .child(
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
+=======
+                        PopoverMenu::new("terminal-tab-bar-popover-menu")
+                            .trigger_with_tooltip(
+                                IconButton::new("plus", IconName::Plus).icon_size(IconSize::Small),
+                                Tooltip::text("New…"),
+                            )
+                            .anchor(Anchor::TopRight)
+                            .with_handle(pane.new_item_context_menu_handle.clone())
+                            .menu(move |window, cx| {
+                                let focus_handle = focus_handle.clone();
+                                let menu = ContextMenu::build(window, cx, |menu, _, _| {
+                                    menu.context(focus_handle.clone())
+                                        .action(
+                                            "New Terminal",
+                                            workspace::NewTerminal::default().boxed_clone(),
+                                        )
+                                        // We want the focus to go back to terminal panel once task modal is dismissed,
+                                        // hence we focus that first. Otherwise, we'd end up without a focused element, as
+                                        // context menu will be gone the moment we spawn the modal.
+                                        .action(
+                                            "Spawn Task",
+                                            zed_actions::Spawn::modal().boxed_clone(),
+                                        )
+                                });
+
+                                Some(menu)
+                            }),
+                    )
+                    .child(
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
                         PopoverMenu::new("terminal-pane-tab-bar-split")
                             .trigger_with_tooltip(
                                 IconButton::new("terminal-pane-split", IconName::Split)
@@ -425,7 +456,19 @@ impl TerminalPanel {
     ) {
         match event {
             pane::Event::ActivateItem { .. } => self.serialize(cx),
-            pane::Event::RemovedItem { .. } => self.serialize(cx),
+            pane::Event::RemovedItem { item } => {
+                // The workspace only emits item events for its center panes, so
+                // forward them for the terminal panel's panes too, letting
+                // listeners like the tab switcher see terminals being closed.
+                if let Some(workspace) = self.workspace.upgrade() {
+                    workspace.update(cx, |_, cx| {
+                        cx.emit(workspace::Event::ItemRemoved {
+                            item_id: item.item_id(),
+                        })
+                    });
+                }
+                self.serialize(cx);
+            }
             pane::Event::Remove { focus_on_pane } => {
                 let pane_count_before_removal = self.center.panes().len();
                 let _removal_result = self.center.remove(pane);
@@ -461,7 +504,10 @@ impl TerminalPanel {
             pane::Event::AddItem { item } => {
                 if let Some(workspace) = self.workspace.upgrade() {
                     workspace.update(cx, |workspace, cx| {
-                        item.added_to_pane(workspace, pane.clone(), window, cx)
+                        item.added_to_pane(workspace, pane.clone(), window, cx);
+                        cx.emit(workspace::Event::ItemAdded {
+                            item: item.boxed_clone(),
+                        });
                     })
                 }
                 self.serialize(cx);
@@ -1207,10 +1253,9 @@ impl TerminalPanel {
                         .read(cx)
                         .terminal()
                         .read(cx)
-                        .last_content
-                        .selection_text
-                        .clone()
+                        .selection_text()
                         .filter(|text| !text.is_empty())
+                        .map(str::to_owned)
                 })
             })
             .collect()
@@ -1832,7 +1877,7 @@ impl workspace::TerminalProvider for TerminalProvider {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZero;
+    use std::{cell::RefCell, num::NonZero, rc::Rc};
 
     use super::*;
     use crate::persistence::{SerializedPane, SerializedPaneGroup};
@@ -1840,7 +1885,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use project::FakeFs;
     use settings::SettingsStore;
-    use workspace::{MultiWorkspace, WorkspaceId};
+    use workspace::{MultiWorkspace, SaveIntent, WorkspaceId};
 
     #[test]
     fn test_prepare_empty_task() {
@@ -2820,6 +2865,69 @@ mod tests {
             .expect("Failed to initialize workspace with terminal panel");
 
         (window_handle, terminal_panel)
+    }
+
+    #[gpui::test]
+    async fn test_panel_terminals_emit_workspace_item_events(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        init_test(cx);
+
+        let (window_handle, terminal_panel) = init_workspace_with_panel(cx).await;
+        let workspace = window_handle
+            .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+            .expect("Failed to read workspace");
+
+        let added_items = Rc::new(RefCell::new(Vec::new()));
+        let removed_items = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = cx.update(|cx| {
+            let added_items = added_items.clone();
+            let removed_items = removed_items.clone();
+            cx.subscribe(
+                &workspace,
+                move |_, event: &workspace::Event, _| match event {
+                    workspace::Event::ItemAdded { item } => {
+                        added_items.borrow_mut().push(item.item_id())
+                    }
+                    workspace::Event::ItemRemoved { item_id } => {
+                        removed_items.borrow_mut().push(*item_id)
+                    }
+                    _ => {}
+                },
+            )
+        });
+
+        for _ in 0..2 {
+            window_handle
+                .update(cx, |_, window, cx| {
+                    terminal_panel.update(cx, |panel, cx| {
+                        panel.add_terminal_shell(false, None, RevealStrategy::Always, window, cx)
+                    })
+                })
+                .expect("Failed to update workspace")
+                .await
+                .expect("Failed to create panel terminal");
+        }
+        cx.run_until_parked();
+
+        let pane = terminal_panel.read_with(cx, |panel, _| panel.active_pane.clone());
+        let item_ids = pane.read_with(cx, |pane, _| {
+            pane.items().map(|item| item.item_id()).collect::<Vec<_>>()
+        });
+        assert_eq!(item_ids.len(), 2);
+        assert_eq!(*added_items.borrow(), item_ids);
+
+        window_handle
+            .update(cx, |_, window, cx| {
+                pane.update(cx, |pane, cx| {
+                    pane.close_item_by_id(item_ids[0], SaveIntent::Skip, window, cx)
+                })
+            })
+            .expect("Failed to update workspace")
+            .await
+            .expect("Failed to close panel terminal");
+        cx.run_until_parked();
+
+        assert_eq!(*removed_items.borrow(), vec![item_ids[0]]);
     }
 
     #[gpui::test]

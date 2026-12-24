@@ -46,12 +46,13 @@ i18n.workspace = true
 itertools.workspace = true
 language.workspace = true
 log.workspace = true
+managed_resources.workspace = true
 menu.workspace = true
 markdown.workspace = true
-node_runtime.workspace = true
 parking_lot.workspace = true
 postage.workspace = true
 project.workspace = true
+release_channel.workspace = true
 remote.workspace = true
 schemars.workspace = true
 serde.workspace = true
@@ -73,14 +74,17 @@ zite_actions.workspace = true
 
 [dev-dependencies]
 client = { workspace = true, features = ["test-support"] }
+ctor.workspace = true
 db = { workspace = true, features = ["test-support"] }
 fs = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
+lsp.workspace = true
 project = { workspace = true, features = ["test-support"] }
 remote = { workspace = true, features = ["test-support"] }
 session = { workspace = true, features = ["test-support"] }
 settings = { workspace = true, features = ["test-support"] }
 http_client = { workspace = true, features = ["test-support"] }
+paths.workspace = true
 pretty_assertions.workspace = true
 proptest.workspace = true
 proptest-derive.workspace = true

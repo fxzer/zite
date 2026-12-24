@@ -2,17 +2,22 @@ use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use collections::HashMap;
 use futures::StreamExt;
+use github_releases::{GitHubLspBinaryVersion, latest_github_release};
 use gpui::{App, AsyncApp, Entity, Task};
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 use http_client::{
     github::{AssetKind, GitHubLspBinaryVersion, latest_github_release},
     github_download::download_server_binary,
 };
+=======
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 use language::{
     Buffer, ContextProvider, LanguageName, LanguageRegistry, LocalFile as _, LspAdapter,
     LspAdapterDelegate, LspInstaller, Toolchain,
 };
 use lsp::{LanguageServerBinary, LanguageServerName, Uri};
-use node_runtime::{NodeRuntime, VersionStrategy};
+use managed_resources::ManagedResourceStore;
+use node_runtime::VersionStrategy;
 use project::lsp_store::language_server_settings;
 use semver::Version;
 use serde_json::{Value, json};
@@ -137,13 +142,13 @@ fn server_binary_arguments(server_path: &Path) -> Vec<OsString> {
 
 pub struct JsonLspAdapter {
     languages: Arc<LanguageRegistry>,
-    node: NodeRuntime,
+    node: Entity<ManagedResourceStore>,
 }
 
 impl JsonLspAdapter {
     const PACKAGE_NAME: &str = "vscode-langservers-extracted";
 
-    pub fn new(languages: Arc<LanguageRegistry>, node: NodeRuntime) -> Self {
+    pub fn new(languages: Arc<LanguageRegistry>, node: Entity<ManagedResourceStore>) -> Self {
         Self { languages, node }
     }
 }
@@ -153,11 +158,11 @@ impl LspInstaller for JsonLspAdapter {
 
     async fn fetch_latest_server_version(
         &self,
-        _: &Arc<dyn LspAdapterDelegate>,
+        delegate: &Arc<dyn LspAdapterDelegate>,
         _: bool,
-        _: &mut AsyncApp,
+        cx: &mut AsyncApp,
     ) -> Result<Self::BinaryVersion> {
-        self.node
+        crate::npm::NpmInstaller::new(&self.node, self, delegate.status_source_id(), cx.clone())
             .npm_package_latest_version(Self::PACKAGE_NAME)
             .await
     }
@@ -184,9 +189,10 @@ impl LspInstaller for JsonLspAdapter {
         &self,
         version: &Self::BinaryVersion,
         container_dir: &PathBuf,
-        _: &Arc<dyn LspAdapterDelegate>,
-    ) -> impl Send + Future<Output = Option<LanguageServerBinary>> + use<> {
-        let node = self.node.clone();
+        delegate: &Arc<dyn LspAdapterDelegate>,
+        cx: AsyncApp,
+    ) -> impl Future<Output = Result<Option<LanguageServerBinary>>> + use<> {
+        let node = crate::npm::NpmInstaller::new(&self.node, self, delegate.status_source_id(), cx);
         let version = version.clone();
         let container_dir = container_dir.clone();
 
@@ -200,16 +206,16 @@ impl LspInstaller for JsonLspAdapter {
                     &container_dir,
                     VersionStrategy::Latest(&version),
                 )
-                .await;
+                .await?;
 
             if should_install_language_server {
-                None
+                Ok(None)
             } else {
-                Some(LanguageServerBinary {
-                    path: node.binary_path().await.ok()?,
+                Ok(Some(LanguageServerBinary {
+                    path: node.binary_path().await?,
                     env: None,
                     arguments: server_binary_arguments(&server_path),
-                })
+                }))
             }
         }
     }
@@ -218,9 +224,10 @@ impl LspInstaller for JsonLspAdapter {
         &self,
         _latest_version: Self::BinaryVersion,
         container_dir: PathBuf,
-        _: &Arc<dyn LspAdapterDelegate>,
-    ) -> impl Send + Future<Output = Result<LanguageServerBinary>> + use<> {
-        let node = self.node.clone();
+        delegate: &Arc<dyn LspAdapterDelegate>,
+        cx: AsyncApp,
+    ) -> impl Future<Output = Result<LanguageServerBinary>> + use<> {
+        let node = crate::npm::NpmInstaller::new(&self.node, self, delegate.status_source_id(), cx);
 
         async move {
             let server_path = container_dir.join(SERVER_PATH);
@@ -239,9 +246,14 @@ impl LspInstaller for JsonLspAdapter {
     async fn cached_server_binary(
         &self,
         container_dir: PathBuf,
-        _: &dyn LspAdapterDelegate,
+        delegate: &dyn LspAdapterDelegate,
+        cx: AsyncApp,
     ) -> Option<LanguageServerBinary> {
-        get_cached_server_binary(container_dir, &self.node).await
+        get_cached_server_binary(
+            container_dir,
+            &crate::npm::NpmInstaller::new(&self.node, self, delegate.status_source_id(), cx),
+        )
+        .await
     }
 }
 
@@ -335,6 +347,24 @@ impl LspAdapter for JsonLspAdapter {
     fn is_primary_zed_json_schema_adapter(&self) -> bool {
         true
     }
+
+    async fn process_completions(&self, items: &mut [lsp::CompletionItem]) {
+        unquote_filter_texts(items);
+    }
+}
+
+/// json-language-server quotes `filterText` (`"status_bar"`), or the label of items
+/// without one (`"dark"`), but the completion query never includes the opening
+/// quote, which skews fuzzy match scores.
+fn unquote_filter_texts(items: &mut [lsp::CompletionItem]) {
+    for item in items {
+        let filter_text = item.filter_text.as_deref().unwrap_or(&item.label);
+        if filter_text.starts_with('"')
+            && let Ok(unquoted) = serde_json::from_str::<String>(filter_text)
+        {
+            item.filter_text = Some(unquoted);
+        }
+    }
 }
 
 fn worktree_root(delegate: &Arc<dyn LspAdapterDelegate>, settings: Option<Value>) -> Option<Value> {
@@ -383,7 +413,7 @@ fn json_schema_proxy_settings(proxy: Option<String>) -> Option<Value> {
 
 async fn get_cached_server_binary(
     container_dir: PathBuf,
-    node: &NodeRuntime,
+    node: &crate::npm::NpmInstaller,
 ) -> Option<LanguageServerBinary> {
     maybe!(async {
         let server_path = container_dir.join(SERVER_PATH);
@@ -405,7 +435,80 @@ async fn get_cached_server_binary(
 mod tests {
     use serde_json::json;
 
-    use super::json_schema_proxy_settings;
+    use super::{json_schema_proxy_settings, unquote_filter_texts};
+
+    #[test]
+    fn test_unquote_filter_texts() {
+        let filter_texts = [
+            Some("\"status_bar\""),
+            Some("\"key with \\\"escaped\\\" quotes\""),
+            Some("true"),
+            Some("{}"),
+            Some("\"unterminated"),
+            None,
+        ];
+        let mut items = filter_texts
+            .iter()
+            .map(|filter_text| lsp::CompletionItem {
+                filter_text: filter_text.map(ToString::to_string),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+
+        unquote_filter_texts(&mut items);
+
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.filter_text.as_deref())
+                .collect::<Vec<_>>(),
+            [
+                Some("status_bar"),
+                Some("key with \"escaped\" quotes"),
+                Some("true"),
+                Some("{}"),
+                Some("\"unterminated"),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn test_unquote_filter_texts_from_labels() {
+        let items = [
+            ("\"dark\"", None),
+            ("\"value with \\\"escaped\\\" quotes\"", None),
+            ("true", None),
+            ("{}", None),
+            ("\"truncated value...", None),
+            ("\"dark\"", Some("custom")),
+        ];
+        let mut items = items
+            .iter()
+            .map(|(label, filter_text)| lsp::CompletionItem {
+                label: label.to_string(),
+                filter_text: filter_text.map(ToString::to_string),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+
+        unquote_filter_texts(&mut items);
+
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.filter_text.as_deref())
+                .collect::<Vec<_>>(),
+            [
+                Some("dark"),
+                Some("value with \"escaped\" quotes"),
+                None,
+                None,
+                None,
+                Some("custom"),
+            ]
+        );
+    }
 
     #[test]
     fn test_json_schema_proxy_settings_includes_proxy() {
@@ -491,10 +594,11 @@ impl LspInstaller for NodeVersionAdapter {
         latest_version: GitHubLspBinaryVersion,
         container_dir: PathBuf,
         delegate: &Arc<dyn LspAdapterDelegate>,
-    ) -> impl Send + Future<Output = Result<LanguageServerBinary>> + use<> {
+        cx: AsyncApp,
+    ) -> impl Future<Output = Result<LanguageServerBinary>> + use<> {
         let delegate = delegate.clone();
 
-        async move {
+        cx.background_executor().spawn(async move {
             let version = &latest_version;
             let destination_path = container_dir.join(format!(
                 "{}-{}{}",
@@ -537,13 +641,14 @@ impl LspInstaller for NodeVersionAdapter {
                 env: None,
                 arguments: Default::default(),
             })
-        }
+        })
     }
 
     async fn cached_server_binary(
         &self,
         container_dir: PathBuf,
         _delegate: &dyn LspAdapterDelegate,
+        _: AsyncApp,
     ) -> Option<LanguageServerBinary> {
         get_cached_version_server_binary(container_dir).await
     }

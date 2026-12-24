@@ -10,6 +10,8 @@ workspace = true
 
 [lib]
 path = "src/component_preview.rs"
+test = false
+doctest = false
 
 [features]
 default = []
@@ -36,7 +38,10 @@ editor.workspace = true
 env_logger.workspace = true
 fs.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 node_runtime.workspace = true
+=======
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 release_channel.workspace = true
 reqwest_client.workspace = true
 session.workspace = true

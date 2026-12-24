@@ -216,7 +216,17 @@ impl Editor {
         })?;
 
         Some(cx.spawn(async move |editor, cx| {
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
             if on_type_formatting.await?.is_some() {
+=======
+            if let Some(transaction) = on_type_formatting.await? {
+                if push_to_client_history {
+                    buffer.update(cx, |buffer, _| {
+                        buffer.push_transaction(transaction, Instant::now());
+                        buffer.finalize_last_transaction();
+                    });
+                }
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
                 editor
                     .update(cx, |editor, cx| {
                         editor.refresh_document_highlights(cx);
@@ -368,6 +378,7 @@ impl Editor {
                         menu.initial_position.to_offset(&snapshot) == position.to_offset(&snapshot)
                     };
                     if position_matches {
+                        self.completion_tasks.clear();
                         return;
                     }
                 }
@@ -1246,12 +1257,12 @@ fn snippet_completions(
 
                 matches.extend(
                     fuzzy::match_strings(
-                        &candidates,
+                        Arc::new(candidates),
                         &buffer_window,
                         buffer_window.chars().any(|c| c.is_uppercase()),
                         true,
                         MAX_RESULTS - matches.len(), // always prioritize longer snippets
-                        &Default::default(),
+                        Default::default(),
                         executor.clone(),
                     )
                     .await

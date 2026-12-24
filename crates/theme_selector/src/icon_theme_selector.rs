@@ -8,12 +8,14 @@ use i18n::t;
 use picker::{Picker, PickerDelegate};
 use settings::{Settings as _, SettingsStore, update_settings_file};
 use std::sync::Arc;
-use theme::{Appearance, SystemAppearance, ThemeMeta, ThemeRegistry};
+use theme::{Appearance, SystemAppearance, ThemeRegistry};
 use theme_settings::{IconThemeName, IconThemeSelection, ThemeSettings};
 use ui::{ListItem, ListItemSpacing, prelude::*, v_flex};
 use util::ResultExt;
 use workspace::{ModalView, ui::HighlightedLabel};
 use zite_actions::{ExtensionCategoryFilter, Extensions};
+
+use crate::render_compare_button;
 
 use crate::render_compare_button;
 
@@ -89,7 +91,7 @@ impl Render for IconThemeSelector {
 
 pub(crate) struct IconThemeSelectorDelegate {
     fs: Arc<dyn Fs>,
-    themes: Vec<ThemeMeta>,
+    candidates: Arc<Vec<StringMatchCandidate>>,
     matches: Vec<StringMatch>,
     original_theme: IconThemeName,
     compare_button_held: bool,
@@ -132,18 +134,25 @@ impl IconThemeSelectorDelegate {
                 .cmp(&b.appearance.is_light())
                 .then(a.name.cmp(&b.name))
         });
-        let matches = themes
+        let candidates = Arc::new(
+            themes
+                .iter()
+                .enumerate()
+                .map(|(id, meta)| StringMatchCandidate::new(id, &meta.name))
+                .collect::<Vec<_>>(),
+        );
+        let matches = candidates
             .iter()
-            .map(|meta| StringMatch {
+            .map(|candidate| StringMatch {
                 candidate_id: 0,
                 score: 0.0,
                 positions: Default::default(),
-                string: meta.name.to_string(),
+                string: candidate.string.clone(),
             })
             .collect();
         let mut this = Self {
             fs,
-            themes,
+            candidates,
             matches,
             original_theme: original_theme.clone(),
             compare_button_held: false,
@@ -277,6 +286,15 @@ impl PickerDelegate for IconThemeSelectorDelegate {
                 .icon_theme
                 .name(SystemAppearance::global(cx).0)
         });
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
+=======
+
+        telemetry::event!(
+            "Settings Changed",
+            setting = "icon_theme",
+            value = theme_name
+        );
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 
         let appearance = Appearance::from(window.appearance());
 
@@ -318,37 +336,19 @@ impl PickerDelegate for IconThemeSelectorDelegate {
         cx: &mut Context<Picker<IconThemeSelectorDelegate>>,
     ) -> gpui::Task<()> {
         let background = cx.background_executor().clone();
-        let candidates = self
-            .themes
-            .iter()
-            .enumerate()
-            .map(|(id, meta)| StringMatchCandidate::new(id, &meta.name))
-            .collect::<Vec<_>>();
+        let candidates = self.candidates.clone();
 
         cx.spawn_in(window, async move |this, cx| {
-            let matches = if query.is_empty() {
-                candidates
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, candidate)| StringMatch {
-                        candidate_id: index,
-                        string: candidate.string,
-                        positions: Vec::new(),
-                        score: 0.0,
-                    })
-                    .collect()
-            } else {
-                match_strings(
-                    &candidates,
-                    &query,
-                    false,
-                    true,
-                    100,
-                    &Default::default(),
-                    background,
-                )
-                .await
-            };
+            let matches = match_strings(
+                candidates,
+                &query,
+                false,
+                true,
+                100,
+                Default::default(),
+                background,
+            )
+            .await;
 
             this.update(cx, |this, cx| {
                 this.delegate.matches = matches;
@@ -448,7 +448,11 @@ impl PickerDelegate for IconThemeSelectorDelegate {
                         }),
                 )
                 .child(h_flex().gap_2().children(compare_button).child(
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
                     Button::new("more-icon-themes", t!("Install Icon Themes")).on_click(
+=======
+                    Button::new("more-icon-themes", "Install Icon Themes").on_click(
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
                         move |_event, window, cx| {
                             window.dispatch_action(
                                 Box::new(Extensions {

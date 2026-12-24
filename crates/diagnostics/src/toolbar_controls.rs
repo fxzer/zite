@@ -5,7 +5,11 @@ use language::DiagnosticEntry;
 use text::{Anchor, BufferId};
 use ui::{Tooltip, prelude::*};
 use workspace::{ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView, item::ItemHandle};
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
 use zite_actions::buffer_search;
+=======
+use zed_actions::buffer_search;
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
 
 pub struct ToolbarControls {
     editor: Option<Box<dyn DiagnosticsToolbarEditor>>,

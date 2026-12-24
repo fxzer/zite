@@ -111,8 +111,12 @@ pub struct LanguageSelectorDelegate {
     buffer: Entity<Buffer>,
     project: Entity<Project>,
     language_registry: Arc<LanguageRegistry>,
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
     language_names: Vec<LanguageName>,
     candidates: Vec<StringMatchCandidate>,
+=======
+    candidates: Arc<Vec<StringMatchCandidate>>,
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
     matches: Vec<StringMatch>,
     selected_index: usize,
     current_language_candidate_index: Option<usize>,
@@ -154,8 +158,12 @@ impl LanguageSelectorDelegate {
             buffer,
             project,
             language_registry,
+<<<<<<< 97ba257be1dfbdfce8e620051936d893204597b1
             language_names,
             candidates,
+=======
+            candidates: Arc::new(candidates),
+>>>>>>> eb6ddec19d27e4eebe7dec6dc73159e04066b9d0
             matches: vec![],
             selected_index: current_language_candidate_index.unwrap_or(0),
             current_language_candidate_index,
@@ -194,7 +202,9 @@ impl LanguageSelectorDelegate {
         matcher
             .path_suffixes
             .iter()
-            .find_map(|extension| file_icons::FileIcons::get_icon(Path::new(extension), cx))
+            .find_map(|extension| {
+                file_icons::FileIcons::get_icon(Path::new(extension.as_str()), cx)
+            })
             .map(Icon::from_path)
             .map(|icon| icon.color(Color::Muted))
     }
@@ -276,29 +286,16 @@ impl PickerDelegate for LanguageSelectorDelegate {
         let candidates = self.candidates.clone();
         let query_is_empty = query.is_empty();
         cx.spawn_in(window, async move |this, cx| {
-            let matches = if query_is_empty {
-                candidates
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, candidate)| StringMatch {
-                        candidate_id: index,
-                        string: candidate.string,
-                        positions: Vec::new(),
-                        score: 0.0,
-                    })
-                    .collect()
-            } else {
-                match_strings(
-                    &candidates,
-                    &query,
-                    false,
-                    true,
-                    100,
-                    &Default::default(),
-                    background,
-                )
-                .await
-            };
+            let matches = match_strings(
+                candidates,
+                &query,
+                false,
+                true,
+                100,
+                Default::default(),
+                background,
+            )
+            .await;
 
             this.update_in(cx, |this, window, cx| {
                 if matches.is_empty() {
@@ -385,7 +382,7 @@ mod tests {
                     LanguageConfig {
                         name: language_name.into(),
                         matcher: (LanguageMatcher {
-                            path_suffixes: vec![path_suffix.to_string()],
+                            path_suffixes: vec![path_suffix.into()],
                             ..Default::default()
                         })
                         .into(),
