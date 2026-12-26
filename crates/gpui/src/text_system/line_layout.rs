@@ -451,6 +451,23 @@ impl WrappedLineLayout {
     }
 }
 
+fn recycle_layout_buffers<K: Eq + Hash, V>(
+    unused: &mut FxHashMap<Arc<K>, V>,
+    uses: &mut Vec<Arc<K>>,
+    live: &FxHashMap<Arc<K>, V>,
+    latest_uses: &[Arc<K>],
+) {
+    let recent = uses.len().max(latest_uses.len());
+    unused.clear();
+    uses.clear();
+    if unused.capacity() > 1024.max(live.len().max(recent).saturating_mul(4)) {
+        unused.shrink_to(live.len());
+    }
+    if uses.capacity() > 1024.max(recent.saturating_mul(4)) {
+        uses.shrink_to(recent);
+    }
+}
+
 pub(crate) struct LineLayoutCache {
     previous_frame: Mutex<FrameCache>,
     current_frame: RwLock<FrameCache>,
@@ -560,15 +577,32 @@ impl LineLayoutCache {
         let mut prev_frame = self.previous_frame.lock();
         let mut curr_frame = self.current_frame.write();
         std::mem::swap(&mut *prev_frame, &mut *curr_frame);
-        curr_frame.lines.clear();
-        curr_frame.wrapped_lines.clear();
-        curr_frame.used_lines.clear();
-        curr_frame.used_wrapped_lines.clear();
-
-        curr_frame.lines_by_hash.clear();
-        curr_frame.wrapped_lines_by_hash.clear();
-        curr_frame.used_lines_by_hash.clear();
-        curr_frame.used_wrapped_lines_by_hash.clear();
+        let prev_frame = &*prev_frame;
+        let curr_frame = &mut *curr_frame;
+        recycle_layout_buffers(
+            &mut curr_frame.lines,
+            &mut curr_frame.used_lines,
+            &prev_frame.lines,
+            &prev_frame.used_lines,
+        );
+        recycle_layout_buffers(
+            &mut curr_frame.wrapped_lines,
+            &mut curr_frame.used_wrapped_lines,
+            &prev_frame.wrapped_lines,
+            &prev_frame.used_wrapped_lines,
+        );
+        recycle_layout_buffers(
+            &mut curr_frame.lines_by_hash,
+            &mut curr_frame.used_lines_by_hash,
+            &prev_frame.lines_by_hash,
+            &prev_frame.used_lines_by_hash,
+        );
+        recycle_layout_buffers(
+            &mut curr_frame.wrapped_lines_by_hash,
+            &mut curr_frame.used_wrapped_lines_by_hash,
+            &prev_frame.wrapped_lines_by_hash,
+            &prev_frame.used_wrapped_lines_by_hash,
+        );
     }
 
     pub fn layout_wrapped_line<Text>(

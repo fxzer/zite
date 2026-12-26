@@ -3,32 +3,38 @@ use collections::FxHashMap;
 use derive_more::{Deref, DerefMut};
 use etagere::BucketedAtlasAllocator;
 use gpui::{
-    AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTextureList, AtlasTile, Bounds, DevicePixels,
-    PlatformAtlas, Point, Size,
+    AtlasInvalidationFlag, AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTextureList, AtlasTile,
+    Bounds, DevicePixels, PlatformAtlas, Point, Size,
 };
 use metal::Device;
 use parking_lot::Mutex;
 use std::borrow::Cow;
 
-pub struct MetalAtlas(Mutex<MetalAtlasState>);
+pub struct MetalAtlas {
+    state: Mutex<MetalAtlasState>,
+    glyphs_invalidated: AtlasInvalidationFlag,
+}
 
 impl MetalAtlas {
     pub(crate) fn new(device: Device, is_apple_gpu: bool) -> Self {
-        MetalAtlas(Mutex::new(MetalAtlasState {
-            device: AssertSend(device),
-            is_apple_gpu,
-            monochrome_textures: Default::default(),
-            polychrome_textures: Default::default(),
-            tiles_by_key: Default::default(),
-        }))
+        MetalAtlas {
+            state: Mutex::new(MetalAtlasState {
+                device: AssertSend(device),
+                is_apple_gpu,
+                monochrome_textures: Default::default(),
+                polychrome_textures: Default::default(),
+                tiles_by_key: Default::default(),
+            }),
+            glyphs_invalidated: AtlasInvalidationFlag::default(),
+        }
     }
 
     pub(crate) fn metal_texture(&self, id: AtlasTextureId) -> metal::Texture {
-        self.0.lock().texture(id).metal_texture.clone()
+        self.state.lock().texture(id).metal_texture.clone()
     }
 
     pub(crate) fn texture_stats(&self) -> (usize, u64) {
-        let lock = self.0.lock();
+        let lock = self.state.lock();
         let mut count = 0;
         let mut bytes = 0;
         for texture in lock
@@ -61,7 +67,7 @@ impl PlatformAtlas for MetalAtlas {
         key: &AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>> {
-        let mut lock = self.0.lock();
+        let mut lock = self.state.lock();
         if let Some(tile) = lock.tiles_by_key.get(key) {
             Ok(Some(*tile))
         } else {
@@ -79,10 +85,13 @@ impl PlatformAtlas for MetalAtlas {
     }
 
     fn remove(&self, key: &AtlasKey) {
-        let mut lock = self.0.lock();
+        let mut lock = self.state.lock();
         let Some(tile) = lock.tiles_by_key.remove(key) else {
             return;
         };
+        if matches!(key, AtlasKey::Glyph(_)) {
+            self.glyphs_invalidated.mark();
+        }
         let id = tile.texture_id;
 
         let textures = match id.kind {
@@ -108,6 +117,10 @@ impl PlatformAtlas for MetalAtlas {
                 *texture_slot = Some(texture);
             }
         }
+    }
+
+    fn take_glyphs_invalidated(&self) -> bool {
+        self.glyphs_invalidated.take()
     }
 }
 

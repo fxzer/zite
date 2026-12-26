@@ -23,6 +23,8 @@ pub struct LineWrapper {
     cached_other_char_widths: HashMap<char, Pixels>,
 }
 
+const MAX_POOLED_NON_ASCII_WIDTHS: usize = 4096;
+
 impl LineWrapper {
     /// The maximum indent that can be applied to a line.
     pub const MAX_INDENT: u32 = 256;
@@ -35,6 +37,10 @@ impl LineWrapper {
             cached_ascii_char_widths: [None; 128],
             cached_other_char_widths: HashMap::default(),
         }
+    }
+
+    pub(super) fn is_poolable(&self) -> bool {
+        self.cached_other_char_widths.len() <= MAX_POOLED_NON_ASCII_WIDTHS
     }
 
     /// Wrap a line of text to the given width with this wrapper's font and font size.

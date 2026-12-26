@@ -102,6 +102,7 @@ url.workspace = true
 uuid.workspace = true
 web-time.workspace = true
 heapless.workspace = true
+lru.workspace = true
 unicode-segmentation = { workspace = true }
 ztracing.workspace = true
 

@@ -10,11 +10,14 @@ use windows::Win32::Graphics::{
 };
 
 use gpui::{
-    AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTextureList, AtlasTile, Bounds, DevicePixels,
-    PlatformAtlas, Point, Size,
+    AtlasInvalidationFlag, AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTextureList, AtlasTile,
+    Bounds, DevicePixels, PlatformAtlas, Point, Size,
 };
 
-pub(crate) struct DirectXAtlas(Mutex<DirectXAtlasState>);
+pub(crate) struct DirectXAtlas {
+    state: Mutex<DirectXAtlasState>,
+    glyphs_invalidated: AtlasInvalidationFlag,
+}
 
 struct DirectXAtlasState {
     device: ID3D11Device,
@@ -36,21 +39,24 @@ struct DirectXAtlasTexture {
 
 impl DirectXAtlas {
     pub(crate) fn new(device: &ID3D11Device, device_context: &ID3D11DeviceContext) -> Self {
-        DirectXAtlas(Mutex::new(DirectXAtlasState {
-            device: device.clone(),
-            device_context: device_context.clone(),
-            monochrome_textures: Default::default(),
-            polychrome_textures: Default::default(),
-            subpixel_textures: Default::default(),
-            tiles_by_key: Default::default(),
-        }))
+        DirectXAtlas {
+            state: Mutex::new(DirectXAtlasState {
+                device: device.clone(),
+                device_context: device_context.clone(),
+                monochrome_textures: Default::default(),
+                polychrome_textures: Default::default(),
+                subpixel_textures: Default::default(),
+                tiles_by_key: Default::default(),
+            }),
+            glyphs_invalidated: AtlasInvalidationFlag::default(),
+        }
     }
 
     pub(crate) fn get_texture_view(
         &self,
         id: AtlasTextureId,
     ) -> [Option<ID3D11ShaderResourceView>; 1] {
-        let lock = self.0.lock();
+        let lock = self.state.lock();
         let tex = lock.texture(id);
         tex.view.clone()
     }
@@ -60,13 +66,14 @@ impl DirectXAtlas {
         device: &ID3D11Device,
         device_context: &ID3D11DeviceContext,
     ) {
-        let mut lock = self.0.lock();
+        let mut lock = self.state.lock();
         lock.device = device.clone();
         lock.device_context = device_context.clone();
         lock.monochrome_textures = AtlasTextureList::default();
         lock.polychrome_textures = AtlasTextureList::default();
         lock.subpixel_textures = AtlasTextureList::default();
         lock.tiles_by_key.clear();
+        self.glyphs_invalidated.mark();
     }
 }
 
@@ -78,7 +85,7 @@ impl PlatformAtlas for DirectXAtlas {
             Option<(Size<DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
         >,
     ) -> anyhow::Result<Option<AtlasTile>> {
-        let mut lock = self.0.lock();
+        let mut lock = self.state.lock();
         if let Some(tile) = lock.tiles_by_key.get(key) {
             Ok(Some(*tile))
         } else {
@@ -96,11 +103,14 @@ impl PlatformAtlas for DirectXAtlas {
     }
 
     fn remove(&self, key: &AtlasKey) {
-        let mut lock = self.0.lock();
+        let mut lock = self.state.lock();
 
         let Some(tile) = lock.tiles_by_key.remove(key) else {
             return;
         };
+        if matches!(key, AtlasKey::Glyph(_)) {
+            self.glyphs_invalidated.mark();
+        }
         let id = tile.texture_id;
 
         let textures = match id.kind {
@@ -122,6 +132,10 @@ impl PlatformAtlas for DirectXAtlas {
                 *texture_slot = Some(texture);
             }
         }
+    }
+
+    fn take_glyphs_invalidated(&self) -> bool {
+        self.glyphs_invalidated.take()
     }
 }
 

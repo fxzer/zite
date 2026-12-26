@@ -20,9 +20,9 @@ mod visual_test;
 
 use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds,
-    DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
-    FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId, GpuSpecs, Hsla, ImageSource, Keymap,
-    LineLayout, Pixels, PlatformGestures, PlatformInput, Point, Priority, RenderGlyphParams,
+    DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, FocusId,
+    Font, FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId, GpuSpecs, Hsla, ImageSource,
+    Keymap, LineLayout, Pixels, PlatformGestures, PlatformInput, Point, Priority, RenderGlyphParams,
     RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph, ShapedRun, SharedString,
     Size, SvgRenderer, SystemWindowTab, Task, Window, WindowControlArea, hash, point, px, size,
 };
@@ -43,6 +43,7 @@ use seahash::SeaHasher;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;
 use std::ops;
@@ -1284,9 +1285,27 @@ pub trait PlatformAtlas {
     ) -> Result<Option<AtlasTile>>;
     fn remove(&self, key: &AtlasKey);
 
+    /// Returns `true` if the atlas was cleared or any glyph tile was removed
+    /// since the last call.
+    fn take_glyphs_invalidated(&self) -> bool;
+
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
     fn contains(&self, _key: &AtlasKey) -> bool {
         false
+    }
+}
+
+#[doc(hidden)]
+#[derive(Clone, Default)]
+pub struct AtlasInvalidationFlag(Arc<AtomicBool>);
+
+impl AtlasInvalidationFlag {
+    pub fn mark(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub fn take(&self) -> bool {
+        self.0.load(Ordering::Acquire) && self.0.swap(false, Ordering::AcqRel)
     }
 }
 
@@ -1387,6 +1406,7 @@ impl From<TileId> for etagere::AllocId {
 #[expect(missing_docs)]
 pub struct PlatformInputHandler {
     cx: AsyncWindowContext,
+    focus_id: Option<FocusId>,
     handler: Box<dyn InputHandler>,
 }
 
@@ -1399,8 +1419,16 @@ pub struct PlatformInputHandler {
     allow(dead_code)
 )]
 impl PlatformInputHandler {
-    pub fn new(cx: AsyncWindowContext, handler: Box<dyn InputHandler>) -> Self {
-        Self { cx, handler }
+    pub fn new(
+        cx: AsyncWindowContext,
+        focus_id: Option<FocusId>,
+        handler: Box<dyn InputHandler>,
+    ) -> Self {
+        Self {
+            cx,
+            focus_id,
+            handler,
+        }
     }
 
     pub fn selected_text_range(&mut self, ignore_disabled_input: bool) -> Option<UTF16Selection> {
@@ -1599,11 +1627,37 @@ impl PlatformInputHandler {
     /// returns `false` regardless of the handler's preference, because the next printable key may
     /// complete a binding whose prefix already bypassed the IME.
     pub fn query_prefers_ime_for_printable_keys(&mut self) -> bool {
+        self.prefers_ime(None)
+    }
+
+    /// Like [`Self::query_prefers_ime_for_printable_keys`], but gives a complete
+    /// binding priority over the IME. The platform decides which printable keys
+    /// qualify as shortcut candidates outside composition.
+    pub fn query_prefers_ime_for_keystroke(&mut self, keystroke: &Keystroke) -> bool {
+        self.prefers_ime(Some(keystroke))
+    }
+
+    fn prefers_ime(&mut self, keystroke: Option<&Keystroke>) -> bool {
         self.cx
             .update(|window, cx| {
-                // The next printable key may complete a chord whose prefix bypassed the IME.
-                !window.has_pending_keystrokes()
-                    && self.handler.prefers_ime_for_printable_keys(window, cx)
+                if window.has_pending_keystrokes()
+                    || !self.handler.prefers_ime_for_printable_keys(window, cx)
+                {
+                    return false;
+                }
+                let Some(key) = keystroke else {
+                    return true;
+                };
+                // Focus may have moved before the next paint installed a new handler.
+                // Let normal key dispatch refresh the window once this handler is back.
+                if self.focus_id.is_some_and(|id| !id.is_focused(window)) {
+                    return false;
+                }
+                let (bindings, _) = cx
+                    .keymap
+                    .borrow()
+                    .bindings_for_input(std::slice::from_ref(key), &window.context_stack());
+                bindings.is_empty()
             })
             .unwrap_or(false)
     }

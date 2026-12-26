@@ -15,7 +15,8 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use gpui::{
-    AtlasKey, AtlasTextureId, AtlasTile, Bounds, Capslock, DevicePixels, DispatchEventResult,
+    AtlasInvalidationFlag, AtlasKey, AtlasTextureId, AtlasTile, Bounds, Capslock, DevicePixels,
+    DispatchEventResult,
     DisplayId, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
     Scene, Size, TileId, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
@@ -233,7 +234,10 @@ impl PlatformWindow for HeadlessWindow {
 /// Allocates atlas tiles without uploading pixels, so glyph and sprite
 /// painting completes headlessly.
 #[derive(Default)]
-struct HeadlessAtlas(Mutex<HeadlessAtlasState>);
+struct HeadlessAtlas {
+    state: Mutex<HeadlessAtlasState>,
+    glyphs_invalidated: AtlasInvalidationFlag,
+}
 
 #[derive(Default)]
 struct HeadlessAtlasState {
@@ -250,7 +254,7 @@ impl PlatformAtlas for HeadlessAtlas {
         >,
     ) -> anyhow::Result<Option<AtlasTile>> {
         {
-            let state = self.0.lock();
+            let state = self.state.lock();
             if let Some(&tile) = state.tiles.get(key) {
                 return Ok(Some(tile));
             }
@@ -260,7 +264,7 @@ impl PlatformAtlas for HeadlessAtlas {
             return Ok(None);
         };
 
-        let mut state = self.0.lock();
+        let mut state = self.state.lock();
         state.next_id += 1;
         let texture_id = state.next_id;
         state.next_id += 1;
@@ -282,6 +286,13 @@ impl PlatformAtlas for HeadlessAtlas {
     }
 
     fn remove(&self, key: &AtlasKey) {
-        self.0.lock().tiles.remove(key);
+        let mut state = self.state.lock();
+        if state.tiles.remove(key).is_some() && matches!(key, AtlasKey::Glyph(_)) {
+            self.glyphs_invalidated.mark();
+        }
+    }
+
+    fn take_glyphs_invalidated(&self) -> bool {
+        self.glyphs_invalidated.take()
     }
 }

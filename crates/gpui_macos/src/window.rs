@@ -186,6 +186,10 @@ unsafe fn build_classes() {
                 reset_cursor_rects as extern "C" fn(&Object, Sel),
             );
             decl.add_method(
+                sel!(cursorUpdate:),
+                cursor_update as extern "C" fn(&Object, Sel, id),
+            );
+            decl.add_method(
                 sel!(pressureChangeWithEvent:),
                 handle_view_event as extern "C" fn(&Object, Sel, id),
             );
@@ -2447,17 +2451,9 @@ extern "C" fn dealloc_view(this: &Object, _: Sel) {
     }
 }
 
-extern "C" fn reset_cursor_rects(this: &Object, _: Sel) {
-    // SAFETY: AppKit invokes cursor-rect updates on the main thread for GPUIView instances,
-    // whose WINDOW_STATE_IVAR is initialized when the view is created. The cursor registered
-    // below is a valid NSCursor.
+unsafe fn native_cursor(cursor_style: CursorStyle) -> id {
     unsafe {
-        let _: () = msg_send![super(this, class!(NSView)), resetCursorRects];
-
-        let window_state = get_window_state(this);
-        let cursor_style = window_state.lock().cursor_style;
-
-        let cursor: id = match cursor_style {
+        match cursor_style {
             CursorStyle::Arrow => msg_send![class!(NSCursor), arrowCursor],
             CursorStyle::IBeam => msg_send![class!(NSCursor), IBeamCursor],
             CursorStyle::Crosshair => msg_send![class!(NSCursor), crosshairCursor],
@@ -2491,10 +2487,39 @@ extern "C" fn reset_cursor_rects(this: &Object, _: Sel) {
             CursorStyle::DragLink => msg_send![class!(NSCursor), dragLinkCursor],
             CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
             CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
-        };
+        }
+    }
+}
+
+extern "C" fn reset_cursor_rects(this: &Object, _: Sel) {
+    // SAFETY: AppKit invokes cursor-rect updates on the main thread for GPUIView instances,
+    // whose WINDOW_STATE_IVAR is initialized when the view is created. The cursor registered
+    // below is a valid NSCursor.
+    unsafe {
+        let _: () = msg_send![super(this, class!(NSView)), resetCursorRects];
+
+        let window_state = get_window_state(this);
+        let cursor_style = window_state.lock().cursor_style;
+        let cursor = native_cursor(cursor_style);
 
         let bounds = NSView::bounds(this as *const Object as id);
         let _: () = msg_send![this, addCursorRect: bounds cursor: cursor];
+    }
+}
+
+/// AppKit can send this every frame while a native view moves, and each set
+/// re-renders a customized pointer, so skip the cursor already showing.
+extern "C" fn cursor_update(this: &Object, _: Sel, event: id) {
+    // SAFETY: AppKit calls this on the main thread for GPUIView instances, whose
+    // WINDOW_STATE_IVAR is initialized when the view is created.
+    unsafe {
+        let window_state = get_window_state(this);
+        let cursor_style = window_state.lock().cursor_style;
+        let current: id = msg_send![class!(NSCursor), currentCursor];
+        if current == native_cursor(cursor_style) {
+            return;
+        }
+        let _: () = msg_send![super(this, class!(NSView)), cursorUpdate: event];
     }
 }
 
@@ -2574,6 +2599,33 @@ unsafe fn is_ime_input_source_active() -> bool {
     }
 }
 
+fn should_send_key_to_ime_first(
+    keystroke: &gpui::Keystroke,
+    is_composing: bool,
+    prefers_ime: impl FnOnce(Option<&gpui::Keystroke>) -> bool,
+) -> bool {
+    if is_composing {
+        return true;
+    }
+
+    let modifiers = keystroke.modifiers;
+    if modifiers.control || modifiers.function || modifiers.platform {
+        // The IME can consume shortcuts like Cmd+` on dead-key layouts.
+        return false;
+    }
+
+    match keystroke.key_char.as_deref() {
+        // A candidate menu can use arrows or Esc even without marked text.
+        None => true,
+        Some(text) => {
+            // Only Option shortcuts can override the IME. Plain letters must
+            // still reach it even if the application binds them.
+            text.chars().all(|character| !character.is_control())
+                && prefers_ime(modifiers.alt.then_some(keystroke))
+        }
+    }
+}
+
 extern "C" fn handle_key_event(this: &Object, native_event: id, key_equivalent: bool) -> BOOL {
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
@@ -2615,43 +2667,15 @@ extern "C" fn handle_key_event(this: &Object, native_event: id, key_equivalent: 
                     .flatten()
                     .is_some();
 
-            // If we're composing, send the key to the input handler first;
-            // otherwise we only send to the input handler if we don't have a matching binding.
-            // The input handler may call `do_command_by_selector` if it doesn't know how to handle
-            // a key. If it does so, it will return YES so we won't send the key twice.
-            // We also do this for non-printing keys (like arrow keys and escape) as the IME menu
-            // may need them even if there is no marked text;
-            // however we skip keys with control or the input handler adds control-characters to the buffer.
-            // and keys with function, as the input handler swallows them.
-            // and keys with platform (Cmd), so that Cmd+key events (e.g. Cmd+`) are not
-            // consumed by the IME on non-QWERTY / dead-key layouts.
-            // We also send printable keys to the IME first when an IME input source (e.g. Japanese,
-            // Korean, Chinese) is active and the input handler accepts text input. This prevents
-            // multi-stroke keybindings like `jj` from intercepting keys that the IME should compose
-            // (e.g. typing 'ji' should produce 'じ', not 'jい'). If the IME doesn't handle the key,
-            // it calls `doCommandBySelector:` which routes it back to keybinding matching.
-            let is_ime_printable_key = !is_composing
-                && key_down_event
-                    .keystroke
-                    .key_char
-                    .as_ref()
-                    .is_some_and(|key_char| key_char.chars().all(|c| !c.is_control()))
-                && !key_down_event.keystroke.modifiers.control
-                && !key_down_event.keystroke.modifiers.function
-                && !key_down_event.keystroke.modifiers.platform
-                && unsafe { is_ime_input_source_active() }
-                && with_input_handler(this, |input_handler| {
-                    input_handler.query_prefers_ime_for_printable_keys()
-                })
-                .unwrap_or(false);
-
-            if is_composing
-                || is_ime_printable_key
-                || (key_down_event.keystroke.key_char.is_none()
-                    && !key_down_event.keystroke.modifiers.control
-                    && !key_down_event.keystroke.modifiers.function
-                    && !key_down_event.keystroke.modifiers.platform)
-            {
+            if should_send_key_to_ime_first(&key_down_event.keystroke, is_composing, |shortcut| {
+                (unsafe { is_ime_input_source_active() })
+                    && with_input_handler(this, |handler| match shortcut {
+                        Some(key) => handler.query_prefers_ime_for_keystroke(key),
+                        None => handler.query_prefers_ime_for_printable_keys(),
+                    })
+                    .unwrap_or(false)
+            }) {
+                // If the IME calls doCommandBySelector:, that callback does the key dispatch.
                 {
                     let mut lock = window_state.as_ref().lock();
                     lock.keystroke_for_do_command = Some(key_down_event.keystroke.clone());
@@ -2811,9 +2835,24 @@ extern "C" fn handle_view_event(this: &Object, _: Sel, native_event: id) {
         match &event {
             PlatformInput::MouseDown(_) => {
                 drop(lock);
-                unsafe {
-                    let input_context: id = msg_send![this, inputContext];
-                    msg_send![input_context, handleEvent: native_event]
+                let input_context: id = unsafe { msg_send![this, inputContext] };
+                if input_context != nil {
+                    let handled_by_input_method: BOOL =
+                        unsafe { msg_send![input_context, handleEvent: native_event] };
+                    // Input methods keep composing through clicks they don't consume, so the next
+                    // keystroke would re-insert the whole composition at the stale position. End
+                    // it here, like the Linux backends do.
+                    if handled_by_input_method == NO
+                        && with_input_handler(this, |input_handler| {
+                            input_handler.marked_text_range().is_some()
+                        })
+                        .unwrap_or(false)
+                    {
+                        unsafe {
+                            let _: () = msg_send![input_context, discardMarkedText];
+                        }
+                        with_input_handler(this, |input_handler| input_handler.unmark_text());
+                    }
                 }
                 lock = window_state.as_ref().lock();
             }
@@ -3322,6 +3361,7 @@ extern "C" fn attributed_substring_for_proposed_range(
         unsafe {
             let string: id = msg_send![class!(NSAttributedString), alloc];
             let string: id = msg_send![string, initWithString: ns_string(&selected_text)];
+            let string: id = msg_send![string, autorelease];
             Some(string)
         }
     })

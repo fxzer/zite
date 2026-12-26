@@ -350,7 +350,7 @@ fn paint_line(
     decoration_runs: &[DecorationRun],
     wrap_boundaries: &[WrapBoundary],
     window: &mut Window,
-    cx: &mut App,
+    _cx: &mut App,
 ) -> Result<()> {
     let line_bounds = Bounds::new(
         origin,
@@ -368,7 +368,7 @@ fn paint_line(
         let mut color = black();
         let mut current_underline: Option<(Point<Pixels>, UnderlineStyle)> = None;
         let mut current_strikethrough: Option<(Point<Pixels>, StrikethroughStyle)> = None;
-        let text_system = cx.text_system().clone();
+        let text_system = window.text_system().clone();
         let mut glyph_origin = point(
             aligned_origin_x(
                 origin,
@@ -600,7 +600,7 @@ fn paint_line_background(
     decoration_runs: &[DecorationRun],
     wrap_boundaries: &[WrapBoundary],
     window: &mut Window,
-    cx: &mut App,
+    _cx: &mut App,
 ) -> Result<()> {
     let line_bounds = Bounds::new(
         origin,
@@ -614,7 +614,7 @@ fn paint_line_background(
         let mut wraps = wrap_boundaries.iter().peekable();
         let mut run_end = 0;
         let mut current_background: Option<(Point<Pixels>, Hsla)> = None;
-        let text_system = cx.text_system().clone();
+        let text_system = window.text_system().clone();
         let mut glyph_origin = point(
             aligned_origin_x(
                 origin,
