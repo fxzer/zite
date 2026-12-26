@@ -127,10 +127,32 @@ fn escape_sftp_path(path: &str) -> String {
     escaped
 }
 
-fn sftp_put_command(source_path: &str, destination_path: &str) -> String {
+#[derive(Clone, Copy)]
+enum SftpUploadKind {
+    File,
+    Directory,
+}
+
+fn sftp_put_command(
+    source_path: &str,
+    destination_path: &str,
+    kind: SftpUploadKind,
+) -> Result<Option<String>> {
+    for (operand, path) in [("source", source_path), ("destination", destination_path)] {
+        anyhow::ensure!(
+            !path.contains(['\n', '\r', '\0']),
+            "SSH upload {operand} path must not contain newlines, carriage returns, or NUL"
+        );
+    }
+    let command = match kind {
+        SftpUploadKind::File => "put",
+        SftpUploadKind::Directory => "put -r",
+    };
     let source = escape_sftp_path(source_path);
     let destination = escape_sftp_path(destination_path);
-    format!("put {source} {destination}\n")
+    let batch = format!("{command} {source} {destination}\n");
+    const OPENSSH_BATCH_BUFFER_SIZE: usize = 2048;
+    Ok((batch.len() < OPENSSH_BATCH_BUFFER_SIZE).then_some(batch))
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -174,7 +196,11 @@ struct SshSocket {
 }
 
 struct MasterProcess {
+    #[cfg(not(windows))]
     process: Child,
+    /// Runs in a job object, so it ends with Zite even if Zite crashes.
+    #[cfg(windows)]
+    process: util::process::Child,
 }
 
 #[cfg(not(windows))]
@@ -194,6 +220,9 @@ impl MasterProcess {
             "-o",
         ];
 
+        #[cfg(target_os = "linux")]
+        let mut master_process = util::command::new_command_tied_to_thread("ssh");
+        #[cfg(not(target_os = "linux"))]
         let mut master_process = util::command::new_command("ssh");
         master_process
             .kill_on_drop(true)
@@ -244,12 +273,8 @@ impl MasterProcess {
             &format!("echo '{}'; exec $0", Self::CONNECTION_ESTABLISHED_MAGIC),
         ];
 
-        let mut master_process = util::command::new_command("ssh");
+        let mut master_process = util::command::new_std_command("ssh");
         master_process
-            .kill_on_drop(true)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env("SSH_ASKPASS", askpass_script_path)
             .env("ZED_ASKPASS_SOCKET", askpass_socket_path)
@@ -257,7 +282,12 @@ impl MasterProcess {
             .arg(destination)
             .args(args);
 
-        let process = master_process.spawn()?;
+        let process = util::process::Child::spawn(
+            master_process,
+            Stdio::null(),
+            Stdio::piped(),
+            Stdio::piped(),
+        )?;
 
         Ok(MasterProcess { process })
     }
@@ -418,18 +448,24 @@ impl RemoteConnection for SshRemoteConnection {
         scp_command.kill_on_drop(true);
 
         cx.background_spawn(async move {
+            let sftp_batch = sftp_put_command(
+                &src_path_display,
+                &dest_path_str,
+                SftpUploadKind::Directory,
+            )?;
             // We will try SFTP first, and if that fails, we will fall back to SCP.
             // If SCP fails also, we give up and return an error.
             // The reason we allow a fallback from SFTP to SCP is that if the user has to specify a password,
             // depending on the implementation of SSH stack, SFTP may disable interactive password prompts in batch mode.
             // This is for example the case on Windows as evidenced by this implementation snippet:
             // https://github.com/PowerShell/openssh-portable/blob/b8c08ef9da9450a94a9c5ef717d96a7bd83f3332/sshconnect2.c#L417
-            if Self::is_sftp_available().await {
+            if let Some(sftp_batch) = sftp_batch
+                && Self::is_sftp_available().await
+            {
                 log::debug!("using SFTP for directory upload");
                 let mut child = sftp_command.spawn()?;
                 if let Some(mut stdin) = child.stdin.take() {
                     use futures::AsyncWriteExt;
-                    let sftp_batch = format!("put -r \"{src_path_display}\" \"{dest_path_str}\"\n");
                     stdin.write_all(sftp_batch.as_bytes()).await?;
                     stdin.flush().await?;
                 }
@@ -1255,6 +1291,7 @@ impl SshRemoteConnection {
 
         let src_path_display = src_path.display().to_string();
         let dest_path_str = dest_path.display(self.path_style());
+        let sftp_batch = sftp_put_command(&src_path_display, &dest_path_str, SftpUploadKind::File)?;
 
         // We will try SFTP first, and if that fails, we will fall back to SCP.
         // If SCP fails also, we give up and return an error.
@@ -1262,10 +1299,11 @@ impl SshRemoteConnection {
         // depending on the implementation of SSH stack, SFTP may disable interactive password prompts in batch mode.
         // This is for example the case on Windows as evidenced by this implementation snippet:
         // https://github.com/PowerShell/openssh-portable/blob/b8c08ef9da9450a94a9c5ef717d96a7bd83f3332/sshconnect2.c#L417
-        if Self::is_sftp_available().await {
+        if let Some(sftp_batch) = sftp_batch
+            && Self::is_sftp_available().await
+        {
             log::debug!("using SFTP for file upload");
             let mut command = self.build_sftp_command();
-            let sftp_batch = sftp_put_command(&src_path_display, &dest_path_str);
 
             let mut child = command.spawn()?;
             if let Some(mut stdin) = child.stdin.take() {
@@ -1730,6 +1768,7 @@ impl SshConnectionOptions {
                 } else {
                     anyhow::bail!("Missing port forward format");
                 }
+                continue;
             }
 
             for a in ALLOWED_ARGS {
@@ -2237,55 +2276,83 @@ mod tests {
     }
 
     #[test]
-    fn test_sftp_put_command_quotes_paths() {
+    fn test_sftp_put_command_quotes_paths() -> Result<()> {
         assert_eq!(
             sftp_put_command(
                 "/tmp/Zed Repro/remote_server",
                 ".zite_server/downloaded server",
-            ),
-            "put \"/tmp/Zed Repro/remote_server\" \".zite_server/downloaded server\"\n"
+                SftpUploadKind::File,
+            )?
+            .as_deref(),
+            Some("put \"/tmp/Zed Repro/remote_server\" \".zite_server/downloaded server\"\n")
         );
+        Ok(())
     }
 
     #[test]
-    fn test_sftp_put_command_escapes_quotes_in_paths() {
+    fn test_sftp_put_command_escapes_quotes_in_paths() -> Result<()> {
         assert_eq!(
             sftp_put_command(
                 r#"/tmp/Zed "Nightly"/remote_server"#,
                 ".zite_server/remote_server",
-            ),
-            "put \"/tmp/Zed \\\"Nightly\\\"/remote_server\" \".zite_server/remote_server\"\n"
+                SftpUploadKind::File,
+            )?
+            .as_deref(),
+            Some("put \"/tmp/Zed \\\"Nightly\\\"/remote_server\" \".zite_server/remote_server\"\n")
         );
+        Ok(())
     }
 
     #[test]
-    fn test_sftp_put_command_doubles_trailing_destination_backslash_before_closing_quote() {
+    fn test_sftp_put_command_doubles_trailing_destination_backslash_before_closing_quote()
+    -> Result<()> {
         assert_eq!(
-            sftp_put_command("/tmp/remote_server", r"C:\zed server\"),
-            "put \"/tmp/remote_server\" \"C:\\\\zed server\\\\\"\n"
+            sftp_put_command(
+                "/tmp/remote_server",
+                r"C:\zed server\",
+                SftpUploadKind::File,
+            )?
+            .as_deref(),
+            Some("put \"/tmp/remote_server\" \"C:\\\\zed server\\\\\"\n")
         );
+        Ok(())
     }
 
     #[test]
-    fn test_sftp_put_command_doubles_source_backslashes_for_posix_glob() {
+    fn test_sftp_put_command_doubles_source_backslashes_for_posix_glob() -> Result<()> {
         assert_eq!(
             sftp_put_command(
                 r"/tmp/zed\server/remote_server",
                 ".zite_server/remote_server",
-            ),
-            "put \"/tmp/zed\\\\server/remote_server\" \".zite_server/remote_server\"\n"
+                SftpUploadKind::File,
+            )?
+            .as_deref(),
+            Some("put \"/tmp/zed\\\\server/remote_server\" \".zite_server/remote_server\"\n")
         );
+        Ok(())
     }
 
     #[test]
-    fn test_sftp_put_command_doubles_windows_source_backslashes_on_all_platforms() {
+    fn test_sftp_put_command_doubles_windows_source_backslashes_on_all_platforms() -> Result<()> {
         assert_eq!(
             sftp_put_command(
                 r"C:\Users\Smit\Zed Repro\remote_server",
                 ".zite_server/remote_server",
-            ),
-            "put \"C:\\\\Users\\\\Smit\\\\Zed Repro\\\\remote_server\" \".zite_server/remote_server\"\n"
+                SftpUploadKind::File,
+            )?
+            .as_deref(),
+            Some(
+                "put \"C:\\\\Users\\\\Smit\\\\Zed Repro\\\\remote_server\" \".zite_server/remote_server\"\n"
+            )
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_sftp_put_command_rejects_control_characters() {
+        assert!(sftp_put_command("/tmp/a\nb", "dest", SftpUploadKind::File).is_err());
+        assert!(sftp_put_command("/tmp/a", "dest\r!id", SftpUploadKind::File).is_err());
+        assert!(sftp_put_command("/tmp/a\0b", "dest", SftpUploadKind::Directory).is_err());
     }
 
     #[test]

@@ -201,11 +201,17 @@ impl OpenRequest {
     }
 
     fn parse_git_commit_url(&mut self, commit_path: &str) -> Result<()> {
-        // Format: <sha>?repo=<path>
+        // Format: <revision>?repo=<path>
         let (sha, query) = commit_path
             .split_once('?')
             .context("invalid git commit url: missing query string")?;
+        let sha = urlencoding::decode(sha)
+            .context("invalid git commit url: revision is not valid UTF-8")?;
         anyhow::ensure!(!sha.is_empty(), "invalid git commit url: missing sha");
+        anyhow::ensure!(
+            !sha.starts_with('-'),
+            "invalid git commit url: revision cannot start with '-'"
+        );
 
         let repo = url::form_urlencoded::parse(query.as_bytes())
             .find_map(|(key, value)| (key == "repo").then_some(value))
@@ -216,7 +222,7 @@ impl OpenRequest {
         self.open_paths.push(repo);
 
         self.kind = Some(OpenRequestKind::GitCommit {
-            sha: sha.to_string(),
+            sha: sha.into_owned(),
         });
 
         Ok(())

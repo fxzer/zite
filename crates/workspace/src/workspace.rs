@@ -7494,6 +7494,51 @@ impl Workspace {
         });
     }
 
+    fn is_link_source_trusted(&self, worktree_id: WorktreeId, cx: &mut App) -> Option<bool> {
+        let trusted_worktrees = TrustedWorktrees::try_get_global(cx)?;
+        let project = self.project().read(cx);
+        project.worktree_for_id(worktree_id, cx)?;
+        let worktree_store = project.worktree_store();
+        Some(trusted_worktrees.update(cx, |trusted_worktrees, cx| {
+            trusted_worktrees.require_trust(&worktree_store, worktree_id, cx)
+        }))
+    }
+
+    /// Requests trust before following a link originating in workspace content.
+    pub fn request_link_source_trust(
+        &mut self,
+        worktree_id: WorktreeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        match self.is_link_source_trusted(worktree_id, cx) {
+            Some(true) => return Task::ready(true),
+            None => return Task::ready(false),
+            Some(false) => {}
+        }
+
+        self.show_worktree_trust_security_modal(false, window, cx);
+        let Some(modal) = self.active_modal::<SecurityModal>(cx) else {
+            return Task::ready(false);
+        };
+        let (closed_sender, closed_receiver) = oneshot::channel();
+        let closed_subscription = cx.observe_release(&modal, move |_, _, _| {
+            closed_sender.send(()).ok();
+        });
+        let project = self.project().downgrade();
+        cx.spawn(async move |workspace, cx| {
+            let closed = closed_receiver.await.is_ok();
+            drop(closed_subscription);
+            closed
+                && workspace
+                    .update(cx, |workspace, cx| {
+                        workspace.project().downgrade() == project
+                            && workspace.is_link_source_trusted(worktree_id, cx) == Some(true)
+                    })
+                    .unwrap_or(false)
+        })
+    }
+
     pub fn show_worktree_trust_security_modal(
         &mut self,
         toggle: bool,
@@ -9729,9 +9774,6 @@ pub fn client_side_decorations(
         Decorations::Server => window.set_client_inset(px(0.0)),
     }
 
-    struct GlobalResizeEdge(ResizeEdge);
-    impl Global for GlobalResizeEdge {}
-
     div()
         .id("window-backdrop")
         .bg(transparent_black())
@@ -9752,24 +9794,7 @@ pub fn client_side_decorations(
                     div.pr(theme::CLIENT_SIDE_DECORATION_SHADOW)
                 })
                 .when(is_resizable, |div| {
-                    div.on_mouse_move(move |e, window, cx| {
-                        let size = window.window_bounds().get_bounds().size;
-                        let pos = e.position;
-
-                        let new_edge =
-                            resize_edge(pos, theme::CLIENT_SIDE_DECORATION_SHADOW, size, tiling);
-
-                        let edge = cx.try_global::<GlobalResizeEdge>();
-                        if new_edge != edge.map(|edge| edge.0) {
-                            window
-                                .window_handle()
-                                .update(cx, |workspace, _, cx| {
-                                    cx.notify(workspace.entity_id());
-                                })
-                                .ok();
-                        }
-                    })
-                    .on_mouse_down(MouseButton::Left, move |e, window, _| {
+                    div.on_mouse_down(MouseButton::Left, move |e, window, _| {
                         let size = window.window_bounds().get_bounds().size;
                         let pos = e.position;
 
@@ -9825,40 +9850,24 @@ pub fn client_side_decorations(
         .map(|div| match decorations {
             Decorations::Server => div,
             Decorations::Client { tiling, .. } if is_resizable => div.child(
+                // Cursor requests are resolved against hitboxes on every mouse move, so each
+                // resize region needs its own hitbox. Choosing one from the pointer position at
+                // paint time leaves the cursor stale until the next frame, because moving the
+                // pointer within the window does not necessarily invalidate it.
                 canvas(
-                    |_bounds, window, _| {
-                        window.insert_hitbox(
-                            Bounds::new(
-                                point(px(0.0), px(0.0)),
-                                window.window_bounds().get_bounds().size,
-                            ),
-                            HitboxBehavior::Normal,
-                        )
-                    },
-                    move |_bounds, hitbox, window, cx| {
-                        let mouse = window.mouse_position();
+                    move |_bounds, window, _| {
                         let size = window.window_bounds().get_bounds().size;
-                        let Some(edge) =
-                            resize_edge(mouse, theme::CLIENT_SIDE_DECORATION_SHADOW, size, tiling)
-                        else {
-                            return;
-                        };
-                        cx.set_global(GlobalResizeEdge(edge));
-                        window.set_cursor_style(
-                            match edge {
-                                ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
-                                ResizeEdge::Left | ResizeEdge::Right => {
-                                    CursorStyle::ResizeLeftRight
-                                }
-                                ResizeEdge::TopLeft | ResizeEdge::BottomRight => {
-                                    CursorStyle::ResizeUpLeftDownRight
-                                }
-                                ResizeEdge::TopRight | ResizeEdge::BottomLeft => {
-                                    CursorStyle::ResizeUpRightDownLeft
-                                }
-                            },
-                            &hitbox,
-                        );
+                        resize_edge_regions(size, theme::CLIENT_SIDE_DECORATION_SHADOW, tiling)
+                            .map(|(bounds, edge)| {
+                                let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                                (hitbox, resize_edge_cursor(edge))
+                            })
+                            .collect::<Vec<_>>()
+                    },
+                    |_bounds, resize_hitboxes, window, _| {
+                        for (hitbox, cursor) in resize_hitboxes {
+                            window.set_cursor_style(cursor, &hitbox);
+                        }
                     },
                 )
                 .size_full()
@@ -9874,54 +9883,74 @@ fn resize_edge(
     window_size: Size<Pixels>,
     tiling: Tiling,
 ) -> Option<ResizeEdge> {
-    let bounds = Bounds::new(Point::default(), window_size).inset(shadow_size * 1.5);
-    if bounds.contains(&pos) {
-        return None;
-    }
+    resize_edge_regions(window_size, shadow_size, tiling)
+        .rfind(|(bounds, _)| bounds.contains(&pos))
+        .map(|(_, edge)| edge)
+}
 
+fn resize_edge_cursor(edge: ResizeEdge) -> CursorStyle {
+    match edge {
+        ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
+        ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
+        ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+        ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+    }
+}
+
+/// Regions are in hitbox registration order: the last match wins for both hover and drag.
+fn resize_edge_regions(
+    window_size: Size<Pixels>,
+    shadow_size: Pixels,
+    tiling: Tiling,
+) -> impl DoubleEndedIterator<Item = (Bounds<Pixels>, ResizeEdge)> {
+    [
+        (ResizeEdge::Top, !tiling.top),
+        (ResizeEdge::Bottom, !tiling.bottom),
+        (ResizeEdge::Left, !tiling.left),
+        (ResizeEdge::Right, !tiling.right),
+        (ResizeEdge::TopLeft, !tiling.top),
+        (ResizeEdge::TopRight, !tiling.top),
+        (ResizeEdge::BottomLeft, !tiling.bottom),
+        (ResizeEdge::BottomRight, !tiling.bottom),
+    ]
+    .into_iter()
+    .filter(|(_, enabled)| *enabled)
+    .map(move |(edge, _)| (resize_edge_bounds(edge, window_size, shadow_size), edge))
+}
+
+fn resize_edge_bounds(
+    edge: ResizeEdge,
+    window_size: Size<Pixels>,
+    shadow_size: Pixels,
+) -> Bounds<Pixels> {
     let corner_size = size(shadow_size * 1.5, shadow_size * 1.5);
-    let top_left_bounds = Bounds::new(Point::new(px(0.), px(0.)), corner_size);
-    if !tiling.top && top_left_bounds.contains(&pos) {
-        return Some(ResizeEdge::TopLeft);
-    }
-
-    let top_right_bounds = Bounds::new(
-        Point::new(window_size.width - corner_size.width, px(0.)),
-        corner_size,
-    );
-    if !tiling.top && top_right_bounds.contains(&pos) {
-        return Some(ResizeEdge::TopRight);
-    }
-
-    let bottom_left_bounds = Bounds::new(
-        Point::new(px(0.), window_size.height - corner_size.height),
-        corner_size,
-    );
-    if !tiling.bottom && bottom_left_bounds.contains(&pos) {
-        return Some(ResizeEdge::BottomLeft);
-    }
-
-    let bottom_right_bounds = Bounds::new(
-        Point::new(
-            window_size.width - corner_size.width,
-            window_size.height - corner_size.height,
+    match edge {
+        ResizeEdge::Top => Bounds::new(Point::default(), size(window_size.width, shadow_size)),
+        ResizeEdge::Bottom => Bounds::new(
+            point(px(0.), window_size.height - shadow_size),
+            size(window_size.width, shadow_size),
         ),
-        corner_size,
-    );
-    if !tiling.bottom && bottom_right_bounds.contains(&pos) {
-        return Some(ResizeEdge::BottomRight);
-    }
-
-    if !tiling.top && pos.y < shadow_size {
-        Some(ResizeEdge::Top)
-    } else if !tiling.bottom && pos.y > window_size.height - shadow_size {
-        Some(ResizeEdge::Bottom)
-    } else if !tiling.left && pos.x < shadow_size {
-        Some(ResizeEdge::Left)
-    } else if !tiling.right && pos.x > window_size.width - shadow_size {
-        Some(ResizeEdge::Right)
-    } else {
-        None
+        ResizeEdge::Left => Bounds::new(Point::default(), size(shadow_size, window_size.height)),
+        ResizeEdge::Right => Bounds::new(
+            point(window_size.width - shadow_size, px(0.)),
+            size(shadow_size, window_size.height),
+        ),
+        ResizeEdge::TopLeft => Bounds::new(Point::default(), corner_size),
+        ResizeEdge::TopRight => Bounds::new(
+            point(window_size.width - corner_size.width, px(0.)),
+            corner_size,
+        ),
+        ResizeEdge::BottomLeft => Bounds::new(
+            point(px(0.), window_size.height - corner_size.height),
+            corner_size,
+        ),
+        ResizeEdge::BottomRight => Bounds::new(
+            point(
+                window_size.width - corner_size.width,
+                window_size.height - corner_size.height,
+            ),
+            corner_size,
+        ),
     }
 }
 

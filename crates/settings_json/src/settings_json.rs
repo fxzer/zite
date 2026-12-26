@@ -103,12 +103,12 @@ pub fn replace_value_in_json_text<T: AsRef<str>>(
 
     let mut matches = cursor.matches(&PAIR_QUERY, syntax_tree.root_node(), text.as_bytes());
     while let Some(mat) = matches.next() {
-        if mat.captures.len() != 2 {
+        if mat.captures().len() != 2 {
             continue;
         }
 
-        let key_range = mat.captures[0].node.byte_range();
-        let value_range = mat.captures[1].node.byte_range();
+        let key_range = mat.captures()[0].node.byte_range();
+        let value_range = mat.captures()[1].node.byte_range();
 
         // Don't enter sub objects until we find an exact
         // match for the current keypath
@@ -125,7 +125,7 @@ pub fn replace_value_in_json_text<T: AsRef<str>>(
         first_key_start.get_or_insert(key_range.start);
 
         let found_key = text
-            .get(key_range.clone())
+            .get(key_range)
             .zip(key_path.get(depth))
             .and_then(|(key_text, key_path_value)| {
                 serde_json::to_string(key_path_value.as_ref())
@@ -145,8 +145,8 @@ pub fn replace_value_in_json_text<T: AsRef<str>>(
             }
 
             if let Some(array_replacement) = handle_possible_array_value(
-                &mat.captures[0].node,
-                &mat.captures[1].node,
+                &mat.captures()[0].node,
+                &mat.captures()[1].node,
                 text,
                 &key_path[depth..],
                 new_value,

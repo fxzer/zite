@@ -462,6 +462,26 @@ impl TrustedWorktreesStore {
         worktree_id: WorktreeId,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.check_trust(worktree_store, worktree_id, false, cx)
+    }
+
+    /// Checks trust and records restrictions even for invisible worktrees.
+    pub fn require_trust(
+        &mut self,
+        worktree_store: &Entity<WorktreeStore>,
+        worktree_id: WorktreeId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.check_trust(worktree_store, worktree_id, true, cx)
+    }
+
+    fn check_trust(
+        &mut self,
+        worktree_store: &Entity<WorktreeStore>,
+        worktree_id: WorktreeId,
+        include_invisible: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if ProjectSettings::get_global(cx).session.trust_all_worktrees {
             return true;
         }
@@ -472,7 +492,7 @@ impl TrustedWorktreesStore {
         };
         let worktree_path = worktree.read(cx).abs_path();
         // Zed opened an "internal" directory: e.g. a tmp dir for `keymap_editor.rs` needs.
-        if !worktree.read(cx).is_visible() {
+        if !include_invisible && !worktree.read(cx).is_visible() {
             log::debug!("Skipping worktree trust checks for not visible {worktree_path:?}");
             return true;
         }

@@ -14,6 +14,7 @@ use extension::build_debug_adapter_schema_path;
 use extension::extension_builder::CompilationConcurrency;
 use extension::extension_builder::{CompileExtensionOptions, ExtensionBuilder};
 use extension::{ExtensionManifest, ExtensionSnippets};
+use futures::TryStreamExt as _;
 use http_client::Url;
 use language::LanguageConfig;
 use reqwest_client::ReqwestClient;
@@ -116,6 +117,7 @@ async fn main() -> Result<()> {
     copy_extension_resources(&manifest, &extension_path, &archive_dir, fs.clone())
         .await
         .context("failed to copy extension resources")?;
+    validate_archive_paths(fs.as_ref(), &archive_dir).await?;
 
     let tar_output = Command::new("tar")
         .current_dir(&output_dir)
@@ -153,6 +155,28 @@ async fn main() -> Result<()> {
     fs.write(&output_dir.join("manifest.json"), manifest_json.as_bytes())
         .await?;
 
+    Ok(())
+}
+
+async fn validate_archive_paths(fs: &dyn Fs, archive_dir: &Path) -> Result<()> {
+    let mut directories = vec![archive_dir.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        let mut entries = fs.read_dir(&directory).await?;
+        while let Some(path) = entries.try_next().await? {
+            let relative_path = path.strip_prefix(archive_dir)?;
+            anyhow::ensure!(
+                !relative_path.to_string_lossy().contains(['\r', '\n']),
+                "extension paths must not contain newlines or carriage returns: {relative_path:?}"
+            );
+            let metadata = fs
+                .metadata(&path)
+                .await?
+                .with_context(|| format!("missing archive entry: {relative_path:?}"))?;
+            if metadata.is_dir && !metadata.is_symlink {
+                directories.push(path);
+            }
+        }
+    }
     Ok(())
 }
 
@@ -399,6 +423,8 @@ fn validate_extension_features(
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum ExtensionManifestValidationError {
+    #[error("extension ID must not contain newlines, carriage returns, or NUL")]
+    InvalidId,
     #[error("extension manifest must specify a name")]
     MissingName,
     #[error("extension manifest must specify a description")]
@@ -421,6 +447,10 @@ enum ExtensionManifestValidationError {
 fn validate_extension_manifest(
     manifest: &ExtensionManifest,
 ) -> Result<(), ExtensionManifestValidationError> {
+    if manifest.id.contains(['\n', '\r', '\0']) {
+        return Err(ExtensionManifestValidationError::InvalidId);
+    }
+
     if manifest.name.trim().is_empty() {
         return Err(ExtensionManifestValidationError::MissingName);
     }
