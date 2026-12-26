@@ -1,0 +1,81 @@
+name: Cross-platform check
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: Check Windows build
+        type: boolean
+        default: true
+      linux:
+        description: Check Linux build
+        type: boolean
+        default: true
+      macos:
+        description: Check macOS build
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cross-platform-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  check_windows:
+    if: ${{ inputs.windows }}
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust toolchain
+        run: rustup show
+      - name: Check Windows targets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vsDevShell = Get-ChildItem -Path "C:\Program Files\Microsoft Visual Studio\2022\*\Common7\Tools\Launch-VsDevShell.ps1" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($vsDevShell) {
+            & $vsDevShell.FullName -Arch amd64 -HostArch amd64
+          }
+          cargo check --package zite --package cli --package auto_update_helper --package gpui_windows --package gpui_wgpu
+          cargo check --package remote_server
+          cargo check --package explorer_command_injector --features stable --no-default-features
+
+  check_linux:
+    if: ${{ inputs.linux }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Linux dependencies
+        run: ./script/linux
+      - name: Install Rust toolchain
+        run: rustup show
+      - name: Check Linux targets
+        run: |
+          cargo check --package zite --package cli --package gpui_linux --package gpui_wgpu
+          cargo check --package remote_server
+
+  check_macos:
+    if: ${{ inputs.macos }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust toolchain
+        run: rustup show
+      - name: Check macOS targets
+        run: |
+          cargo check --package zite --package cli --package gpui_macos --package gpui_apple --package gpui_wgpu
+          cargo check --package remote_server
