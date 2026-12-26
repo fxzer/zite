@@ -36,7 +36,7 @@ use collections::{HashMap, HashSet};
 use futures::Future;
 use futures::future::LocalBoxFuture;
 use futures::lock::OwnedMutexGuard;
-use gpui::{App, AsyncApp, Entity};
+use gpui::{App, AsyncApp, BackgroundExecutor, Entity};
 use http_client::HttpClient;
 
 pub use language_core::{
@@ -70,6 +70,8 @@ pub use runnable::{ResolvedRunnable, RunnableMatchCapture, RunnableRange, Runnab
 use semver::Version;
 use serde_json::Value;
 use settings::WorktreeId;
+#[cfg(any(test, feature = "test-support"))]
+use std::borrow::Cow;
 use std::{
     ffi::OsStr,
     fmt::Debug,
@@ -992,86 +994,6 @@ impl Language {
         Ok(self)
     }
 
-    pub fn with_highlights_query(self, source: &str) -> Result<Self> {
-        self.with_grammar_query(|grammar| grammar.with_highlights_query(source))
-    }
-
-    pub fn with_runnable_query(self, source: &str) -> Result<Self> {
-        self.with_grammar_query(|grammar| grammar.with_runnable_query(source))
-    }
-
-    pub fn with_outline_query(self, source: &str) -> Result<Self> {
-        self.with_grammar_query_and_name(|grammar, name| grammar.with_outline_query(source, name))
-    }
-
-    pub fn with_text_object_query(self, source: &str) -> Result<Self> {
-        self.with_grammar_query_and_name(|grammar, name| {
-            grammar.with_text_object_query(source, name)
-        })
-    }
-
-    pub fn with_debug_variables_query(self, source: &str) -> Result<Self> {
-        self.with_grammar_query_and_name(|grammar, name| {
-            grammar.with_debug_variables_query(source, name)
-        })
-    }
-
-    pub fn with_brackets_query(self, source: &str) -> Result<Self> {
-        self.with_grammar_query_and_name(|grammar, name| grammar.with_brackets_query(source, name))
-    }
-
-    pub fn with_indents_query(self, source: &str) -> Result<Self> {
-        self.with_grammar_query_and_name(|grammar, name| grammar.with_indents_query(source, name))
-    }
-
-    pub fn with_injection_query(self, source: &str) -> Result<Self> {
-        self.with_grammar_query_and_name(|grammar, name| grammar.with_injection_query(source, name))
-    }
-
-    pub fn with_override_query(mut self, source: &str) -> Result<Self> {
-        if let Some(grammar_arc) = self.grammar.take() {
-            let grammar = Arc::try_unwrap(grammar_arc)
-                .map_err(|_| anyhow::anyhow!("cannot mutate grammar"))?;
-            let grammar = grammar.with_override_query(
-                source,
-                &self.config.name,
-                &self.config.overrides,
-                &mut self.config.brackets,
-                &self.config.scope_opt_in_language_servers,
-            )?;
-            self.grammar = Some(Arc::new(grammar));
-        }
-        Ok(self)
-    }
-
-    pub fn with_redaction_query(self, source: &str) -> Result<Self> {
-        self.with_grammar_query_and_name(|grammar, name| grammar.with_redaction_query(source, name))
-    }
-
-    fn with_grammar_query(
-        mut self,
-        build: impl FnOnce(Grammar) -> Result<Grammar>,
-    ) -> Result<Self> {
-        if let Some(grammar_arc) = self.grammar.take() {
-            let grammar = Arc::try_unwrap(grammar_arc)
-                .map_err(|_| anyhow::anyhow!("cannot mutate grammar"))?;
-            self.grammar = Some(Arc::new(build(grammar)?));
-        }
-        Ok(self)
-    }
-
-    fn with_grammar_query_and_name(
-        mut self,
-        build: impl FnOnce(Grammar, &LanguageName) -> Result<Grammar>,
-    ) -> Result<Self> {
-        if let Some(grammar_arc) = self.grammar.take() {
-            let grammar = Arc::try_unwrap(grammar_arc)
-                .map_err(|_| anyhow::anyhow!("cannot mutate grammar"))?;
-            self.grammar = Some(Arc::new(build(grammar, &self.config.name)?));
-        }
-        Ok(self)
-    }
-
     pub fn name(&self) -> LanguageName {
         self.config.name.clone()
     }
@@ -1183,6 +1105,79 @@ impl Language {
 
     pub fn config(&self) -> &LanguageConfig {
         &self.config
+    }
+
+    pub(crate) async fn with_queries_in_background(
+        mut self,
+        queries: LanguageQueries,
+        executor: &BackgroundExecutor,
+    ) -> Result<Self> {
+        if let Some(grammar) = self.grammar.take() {
+            let grammar =
+                Arc::try_unwrap(grammar).map_err(|_| anyhow::anyhow!("cannot mutate grammar"))?;
+            let language = grammar.parseable_language()?;
+            let mut pending = queries.pending();
+            executor
+                .scoped(|scope| {
+                    for query in &mut pending {
+                        let language = &language;
+                        scope.spawn(async move { query.compile(language) });
+                    }
+                })
+                .await;
+            let grammar = grammar.with_pending_queries(pending, &mut self.config)?;
+            self.grammar = Some(Arc::new(grammar));
+        }
+        Ok(self)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Language {
+    pub fn with_highlights_query(self, source: impl Into<Cow<'static, str>>) -> Result<Self> {
+        self.with_query(QueryFile::Highlights, source.into())
+    }
+
+    pub fn with_runnable_query(self, source: impl Into<Cow<'static, str>>) -> Result<Self> {
+        self.with_query(QueryFile::Runnables, source.into())
+    }
+
+    pub fn with_outline_query(self, source: impl Into<Cow<'static, str>>) -> Result<Self> {
+        self.with_query(QueryFile::Outline, source.into())
+    }
+
+    pub fn with_text_object_query(self, source: impl Into<Cow<'static, str>>) -> Result<Self> {
+        self.with_query(QueryFile::TextObjects, source.into())
+    }
+
+    pub fn with_debug_variables_query(self, source: impl Into<Cow<'static, str>>) -> Result<Self> {
+        self.with_query(QueryFile::Debugger, source.into())
+    }
+
+    pub fn with_brackets_query(self, source: impl Into<Cow<'static, str>>) -> Result<Self> {
+        self.with_query(QueryFile::Brackets, source.into())
+    }
+
+    pub fn with_indents_query(self, source: impl Into<Cow<'static, str>>) -> Result<Self> {
+        self.with_query(QueryFile::Indents, source.into())
+    }
+
+    pub fn with_injection_query(self, source: impl Into<Cow<'static, str>>) -> Result<Self> {
+        self.with_query(QueryFile::Injections, source.into())
+    }
+
+    pub fn with_override_query(self, source: impl Into<Cow<'static, str>>) -> Result<Self> {
+        self.with_query(QueryFile::Overrides, source.into())
+    }
+
+    pub fn with_redaction_query(self, source: impl Into<Cow<'static, str>>) -> Result<Self> {
+        self.with_query(QueryFile::Redactions, source.into())
+    }
+
+    fn with_query(self, query_file: QueryFile, source: Cow<'static, str>) -> Result<Self> {
+        self.with_queries(LanguageQueries::from_files([QueryFileContents::new(
+            query_file, source,
+        )]))
     }
 }
 

@@ -550,6 +550,8 @@ struct TransformSummary {
     longest_row: BlockRow,
     longest_row_chars: u32,
     has_replacement_blocks: bool,
+    folded_buffer_logical_rows: u32,
+    folded_buffer_wrap_rows: u32,
 }
 
 pub struct BlockChunks<'a> {
@@ -1142,11 +1144,8 @@ impl BlockMap {
                 let _enter = span.enter();
 
                 let mut summary = TransformSummary {
-                    input_rows: WrapRow(0),
                     output_rows: BlockRow(block.height()),
-                    longest_row: BlockRow(0),
-                    longest_row_chars: 0,
-                    has_replacement_blocks: false,
+                    ..Default::default()
                 };
 
                 let rows_before_block;
@@ -1175,6 +1174,13 @@ impl BlockMap {
                         rows_before_block = delta;
                         summary.input_rows = WrapRow(1) + (*range.end() - *range.start());
                         just_processed_folded_buffer = matches!(block, Block::FoldedBuffer { .. });
+                        if just_processed_folded_buffer {
+                            let tab_row =
+                                |row| wrap_snapshot.to_tab_point(WrapPoint::new(row, 0)).row();
+                            summary.folded_buffer_logical_rows =
+                                tab_row(*range.end()) - tab_row(*range.start()) + 1;
+                            summary.folded_buffer_wrap_rows = summary.input_rows.0;
+                        }
                     }
                 }
 
@@ -1657,7 +1663,7 @@ fn push_isomorphic(tree: &mut SumTree<Transform>, rows: RowDelta, wrap_snapshot:
         output_rows: BlockRow(rows.0),
         longest_row: BlockRow(wrap_summary.longest_row),
         longest_row_chars: wrap_summary.longest_row_chars,
-        has_replacement_blocks: false,
+        ..Default::default()
     };
     let mut merged = false;
     tree.update_last(
@@ -2114,12 +2120,14 @@ impl BlockMapWriter<'_> {
         let mut ranges = Vec::new();
         let mut companion_buffer_ids = HashSet::default();
         for buffer_id in buffer_ids {
-            if fold {
-                self.block_map.folded_buffers.insert(buffer_id);
+            let changed = if fold {
+                self.block_map.folded_buffers.insert(buffer_id)
             } else {
-                self.block_map.folded_buffers.remove(&buffer_id);
+                self.block_map.folded_buffers.remove(&buffer_id)
+            };
+            if changed {
+                ranges.extend(multi_buffer_snapshot.range_for_buffer(buffer_id));
             }
-            ranges.extend(multi_buffer_snapshot.range_for_buffer(buffer_id));
             if let Some(companion) = &self.companion
                 && companion.inverse.is_some()
             {
@@ -2628,6 +2636,33 @@ impl BlockSnapshot {
             self.wrap_snapshot.max_point()
         }
     }
+
+    pub(super) fn folded_buffer_row_count(
+        &self,
+        rows: Range<BlockRow>,
+        count_wrapped_lines: bool,
+    ) -> u32 {
+        if self.transforms.summary().folded_buffer_wrap_rows == 0 {
+            return 0;
+        }
+
+        let mut cursor = self.transforms.cursor::<BlockRow>(());
+        cursor.seek(&rows.start, Bias::Right);
+        if cursor.end() > rows.end {
+            return 0;
+        }
+        let starts_on_folded_header = cursor
+            .item_summary()
+            .is_some_and(|summary| summary.folded_buffer_wrap_rows > 0);
+        let summary = cursor.summary::<_, TransformSummary>(&rows.end, Bias::Right);
+        let hidden_rows = if count_wrapped_lines {
+            summary.folded_buffer_wrap_rows
+        } else {
+            summary.folded_buffer_logical_rows
+        };
+        // The starting header represents one row when it holds the caret.
+        hidden_rows - u32::from(starts_on_folded_header)
+    }
 }
 
 impl BlockChunks<'_> {
@@ -2845,6 +2880,8 @@ impl sum_tree::ContextLessSummary for TransformSummary {
         self.input_rows += summary.input_rows;
         self.output_rows += summary.output_rows;
         self.has_replacement_blocks |= summary.has_replacement_blocks;
+        self.folded_buffer_logical_rows += summary.folded_buffer_logical_rows;
+        self.folded_buffer_wrap_rows += summary.folded_buffer_wrap_rows;
     }
 }
 
@@ -4023,6 +4060,19 @@ mod tests {
         let blocks_snapshot = block_map.read(wrap_snapshot.clone(), Patch::default(), None);
 
         assert_eq!(blocks_snapshot.text(), "\n\n111");
+
+        let transforms = block_map.transforms.borrow().clone();
+        let mut writer = block_map.write(wrap_snapshot.clone(), Patch::default(), None);
+        buffer.read_with(cx, |buffer, cx| {
+            writer.unfold_buffers([buffer_id], buffer, cx);
+        });
+        assert!(
+            std::ptr::eq(
+                transforms.first().unwrap(),
+                block_map.transforms.borrow().first().unwrap()
+            ),
+            "Unfolding a buffer that isn't folded should not rebuild its transforms"
+        );
 
         let mut writer = block_map.write(wrap_snapshot.clone(), Patch::default(), None);
         buffer.read_with(cx, |buffer, cx| {

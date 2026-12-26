@@ -546,6 +546,8 @@ mod macos {
 
 #[cfg(target_os = "windows")]
 mod windows {
+    use std::sync::LazyLock;
+
     use windows::Globalization::DateTimeFormatting::DateTimeFormatter;
     use windows::Win32::Foundation::SYSTEMTIME;
     use windows::Win32::Globalization::{
@@ -554,12 +556,23 @@ mod windows {
     };
     use windows::core::{PCWSTR, w};
 
+    static TIME_FORMATTER: LazyLock<Option<DateTimeFormatter>> =
+        LazyLock::new(|| DateTimeFormatter::ShortTime().ok());
+    static DATE_FORMATTER: LazyLock<Option<DateTimeFormatter>> =
+        LazyLock::new(|| DateTimeFormatter::ShortDate().ok());
+    static MEDIUM_DATE_FORMATTER: LazyLock<Option<DateTimeFormatter>> = LazyLock::new(|| {
+        DateTimeFormatter::CreateDateTimeFormatter(windows::core::h!(
+            "month.abbreviated day year.full"
+        ))
+        .ok()
+    });
+
     pub fn format_time(timestamp: &time::OffsetDateTime) -> String {
         let chinese = super::uses_chinese_locale();
         let formatted = if chinese {
             format_chinese_time(timestamp)
         } else {
-            format_with_formatter(DateTimeFormatter::ShortTime(), timestamp)
+            format_with_formatter(TIME_FORMATTER.as_ref(), timestamp)
         };
         formatted.unwrap_or_else(|| super::format_timestamp_naive_time(*timestamp, !chinese))
     }
@@ -568,7 +581,7 @@ mod windows {
         let formatted = if super::uses_chinese_locale() {
             format_chinese_date(timestamp, DATE_SHORTDATE)
         } else {
-            format_with_formatter(DateTimeFormatter::ShortDate(), timestamp)
+            format_with_formatter(DATE_FORMATTER.as_ref(), timestamp)
         };
         formatted.unwrap_or_else(|| super::format_naive_date(timestamp.date(), true))
     }
@@ -577,24 +590,18 @@ mod windows {
         let formatted = if super::uses_chinese_locale() {
             format_chinese_date(timestamp, DATE_LONGDATE)
         } else {
-            format_with_formatter(
-                DateTimeFormatter::CreateDateTimeFormatter(windows::core::h!(
-                    "month.abbreviated day year.full"
-                )),
-                timestamp,
-            )
+            format_with_formatter(MEDIUM_DATE_FORMATTER.as_ref(), timestamp)
         };
         formatted.unwrap_or_else(|| super::format_naive_date(timestamp.date(), true))
     }
 
     fn format_with_formatter(
-        formatter: windows::core::Result<DateTimeFormatter>,
+        formatter: Option<&DateTimeFormatter>,
         timestamp: &time::OffsetDateTime,
     ) -> Option<String> {
         formatter
-            .and_then(|formatter| formatter.Format(to_winrt_datetime(timestamp)))
+            .and_then(|formatter| formatter.Format(to_winrt_datetime(timestamp)).ok())
             .map(|hstring| hstring.to_string())
-            .ok()
     }
 
     fn format_chinese_date(
