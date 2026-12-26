@@ -609,6 +609,15 @@ async fn read_shallow_file(shallow_file_path: &Path) -> Result<Option<String>> {
     }
 }
 
+/// Git parses an argument that starts with `-` as an option, even where it expects a revision.
+fn ensure_revision_is_not_an_option(revision: &str) -> Result<()> {
+    anyhow::ensure!(
+        !revision.starts_with('-'),
+        "invalid revision {revision:?}: revisions cannot start with '-'"
+    );
+    Ok(())
+}
+
 async fn is_shallow_boundary_commit(
     git: &GitBinary,
     shallow_file_path: &Path,
@@ -715,8 +724,8 @@ pub enum LogSource {
 }
 
 impl LogSource {
-    fn get_args(&self) -> Vec<Cow<'_, str>> {
-        match self {
+    fn get_args(&self) -> Result<Vec<Cow<'_, str>>> {
+        let mut args = match self {
             LogSource::All => vec![
                 Cow::Borrowed("--ignore-missing"), // needed in case of unborn HEAD
                 Cow::Borrowed("--branches"),
@@ -724,14 +733,21 @@ impl LogSource {
                 Cow::Borrowed("--tags"),
                 Cow::Borrowed("HEAD"),
             ],
-            LogSource::Branch(branch) => vec![Cow::Borrowed(branch.as_str())],
+            LogSource::Branch(branch) => {
+                ensure_revision_is_not_an_option(branch)?;
+                vec![Cow::Borrowed(branch.as_str())]
+            }
             LogSource::Sha(oid) => vec![Cow::Owned(oid.to_string())],
             LogSource::Path(path) => vec![
                 Cow::Borrowed("--follow"),
                 Cow::Borrowed("--"),
                 Cow::Borrowed(path.as_unix_str()),
             ],
+        };
+        if !matches!(self, LogSource::Path(_)) {
+            args.push(Cow::Borrowed("--"));
         }
+        Ok(args)
     }
 }
 
@@ -755,6 +771,20 @@ pub fn delete_branch_flag(is_remote_tracking_ref: bool, force: bool) -> &'static
         (false, true) => "-D",
         (false, false) => "-d",
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GitAccess {
+    /// Either:
+    /// - the user owns `.git`
+    /// - the user doesn't own `.git`, but has both of:
+    ///   - OS-level read permissions
+    ///   - the directory is marked as safe (git config safe.directory)
+    Yes,
+
+    /// The user is not the owner of `.git`, and one of the following is true:
+    /// - the directory is not marked as safe (git config safe.directory)
+    No,
 }
 
 pub trait GitRepository: Send + Sync {
@@ -818,8 +848,8 @@ pub trait GitRepository: Send + Sync {
 
     fn stash_entries(&self) -> BoxFuture<'static, Result<GitStash>>;
 
-    fn check_access(&self) -> BoxFuture<'_, Result<()>> {
-        async move { Ok(()) }.boxed()
+    fn check_access(&self) -> BoxFuture<'_, Result<GitAccess>> {
+        async move { Ok(GitAccess::Yes) }.boxed()
     }
 
     fn branches(&self) -> BoxFuture<'_, Result<BranchesScanResult>>;
@@ -1201,7 +1231,7 @@ impl RealGitRepository {
         let any_git_binary_path = system_git_binary_path
             .clone()
             .or(bundled_git_binary_path)
-            .context("no git binary available")?;
+            .context("no git binary found in PATH")?;
         log::info!(
             "opening git repository at {dotgit_path:?} using git binary {any_git_binary_path:?}"
         );
@@ -1405,6 +1435,7 @@ impl GitRepository for RealGitRepository {
         let git = self.git_binary();
         self.executor
             .spawn(async move {
+                ensure_revision_is_not_an_option(&commit)?;
                 let output = git
                     .build_command(&[
                         "show",
@@ -1444,6 +1475,7 @@ impl GitRepository for RealGitRepository {
         let git = self.git_binary();
         let shallow_file_path = self.common_dir.join("shallow");
         cx.background_spawn(async move {
+            ensure_revision_is_not_an_option(&commit)?;
             if !ignore_shallow_boundary
                 && is_shallow_boundary_commit(&git, &shallow_file_path, &commit).await?
             {
@@ -1557,6 +1589,7 @@ impl GitRepository for RealGitRepository {
     ) -> BoxFuture<'_, Result<()>> {
         let git = self.git_binary_in_worktree();
         async move {
+            ensure_revision_is_not_an_option(&commit)?;
             let git = git?;
             let mode_flag = match mode {
                 ResetMode::Mixed => "--mixed",
@@ -1909,13 +1942,10 @@ impl GitRepository for RealGitRepository {
         })
     }
 
-    fn check_access(&self) -> BoxFuture<'_, Result<()>> {
+    fn check_access(&self) -> BoxFuture<'_, Result<GitAccess>> {
         let git = self.git_binary_in_worktree();
         self.executor
-            .spawn(async move {
-                git?.run(&["rev-parse"]).await?;
-                Ok(())
-            })
+            .spawn(async move { git?.check_access().await })
             .boxed()
     }
 
@@ -1926,6 +1956,15 @@ impl GitRepository for RealGitRepository {
             DiffTreeType::MergeBaseWithWorktree { base } => Some(base.clone()),
             DiffTreeType::MergeBase { .. } | DiffTreeType::Since { .. } => None,
         };
+        let revisions = match &request {
+            DiffTreeType::MergeBase { base, head } | DiffTreeType::Since { base, head } => {
+                vec![base, head]
+            }
+            DiffTreeType::MergeBaseWithWorktree { base } => vec![base],
+        };
+        let revisions_are_not_options = revisions
+            .into_iter()
+            .try_for_each(|revision| ensure_revision_is_not_an_option(revision));
 
         let args = match request {
             DiffTreeType::MergeBase { base, head } => [
@@ -1966,6 +2005,7 @@ impl GitRepository for RealGitRepository {
 
         self.executor
             .spawn(async move {
+                revisions_are_not_options?;
                 let git = git?;
                 let output = git.build_command(&args).output().await?;
                 if !output.status.success() {
@@ -2506,7 +2546,8 @@ impl GitRepository for RealGitRepository {
                     }
                     DiffType::HeadToWorktree => git.build_command(&["diff"]).output().await?,
                     DiffType::MergeBase { base_ref } => {
-                        git.build_command(&["diff", "--merge-base", base_ref.as_ref()])
+                        ensure_revision_is_not_an_option(&base_ref)?;
+                        git.build_command(&["diff", "--merge-base", base_ref.as_ref(), "--"])
                             .output()
                             .await?
                     }
@@ -2955,6 +2996,7 @@ impl GitRepository for RealGitRepository {
         let git = self.git_binary();
         self.executor
             .spawn(async move {
+                ensure_revision_is_not_an_option(&branch)?;
                 let output = git
                     .build_command(&["rev-parse", "--abbrev-ref"])
                     .arg(format!("{branch}@{{push}}"))
@@ -3397,7 +3439,7 @@ impl GitRepository for RealGitRepository {
         let git = self.git_binary();
 
         async move {
-            let log_source_args = log_source.get_args();
+            let log_source_args = log_source.get_args()?;
             let mut git_log_command = vec!["log", GRAPH_COMMIT_FORMAT, log_order.as_arg()];
             git_log_command.extend(log_source_args.iter().map(|arg| arg.as_ref()));
             let mut command = git.build_command(&git_log_command);
@@ -3469,7 +3511,10 @@ impl GitRepository for RealGitRepository {
         let git = self.git_binary();
 
         async move {
-            let log_source_args = log_source.get_args();
+            let log_source_args = log_source.get_args()?;
+            // Git parses a few `log` options before `--grep`, so it would read a separate
+            // query like `-q` as one of them.
+            let grep_argument = format!("--grep={}", search_args.query);
             let mut args = vec!["log", SEARCH_COMMIT_FORMAT];
             let hash_query = commit_hash_search_query(search_args.query.as_str())
                 .map(|query| query.to_ascii_lowercase());
@@ -3481,8 +3526,7 @@ impl GitRepository for RealGitRepository {
                     args.push("--regexp-ignore-case");
                 }
 
-                args.push("--grep");
-                args.push(search_args.query.as_str());
+                args.push(&grep_argument);
             }
 
             args.extend(log_source_args.iter().map(|arg| arg.as_ref()));
@@ -4270,6 +4314,19 @@ impl GitBinary {
 
         run_askpass_command(ask_pass, git_process).await
     }
+
+    async fn check_access(&self) -> Result<GitAccess> {
+        let output = self.build_command(&["rev-parse"]).output().await?;
+        if output.status.success() {
+            Ok(GitAccess::Yes)
+        } else {
+            access_from_failed_rev_parse(GitBinaryCommandError {
+                stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+                stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+                status: output.status,
+            })
+        }
+    }
 }
 
 fn compose_batch_mode_ssh_command(
@@ -4299,6 +4356,14 @@ fn remote_command_output(output: Output) -> Result<RemoteCommandOutput> {
         stdout: String::from_utf8_lossy(&output.stdout).to_string(),
         stderr: String::from_utf8_lossy(&output.stderr).to_string(),
     })
+}
+
+fn access_from_failed_rev_parse(error: GitBinaryCommandError) -> Result<GitAccess> {
+    if error.stderr.contains("--add safe.directory") {
+        Ok(GitAccess::No)
+    } else {
+        Err(anyhow::Error::from(error))
+    }
 }
 
 #[derive(Error, Debug)]
