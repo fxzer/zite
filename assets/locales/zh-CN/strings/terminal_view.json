@@ -8,6 +8,8 @@
   "Failed to spawn terminal": "无法启动终端",
   "New Center Terminal": "在编辑器区域新建终端",
   "New Terminal": "新建终端",
+  "Open Output in Editor": "在编辑器中打开输出",
+  "Open Selection in Editor": "在编辑器中打开所选内容",
   "Open Settings": "打开设置",
   "Paste": "粘贴",
   "Paste Text": "粘贴文本",

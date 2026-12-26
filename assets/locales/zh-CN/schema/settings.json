@@ -782,6 +782,7 @@
   "Whether to limit the width of the rendered markdown content. When\nenabled, content is constrained to `max_width` and centered\nhorizontally within the preview pane, for optimal readability.\n\nDefault: true": "是否限制渲染的 Markdown 内容宽度。启用后，内容会被限制在 `max_width` 以内，并在预览窗格中水平居中，以便阅读。\n\n默认值：true",
   "Whether to log messages between active debug adapters and Zite\n\nDefault: true": "是否记录活动的调试适配器与 Zite 之间的消息\n\n默认值：true",
   "Whether to match case sensitively.": "是否区分大小写匹配。",
+  "Whether to move focus to the results when confirming a project search with Enter.": "在项目搜索中按 Enter 确认后，是否将焦点移至搜索结果。",
   "Whether to only match on whole words.": "是否只匹配完整单词。",
   "Whether to only show the inline blame information\nafter a delay once the cursor stops moving.\n\nDefault: 0": "是否仅在光标停止移动一段时间后才显示行内逐行追溯信息。\n\n默认值：0",
   "Whether to only show the inline diagnostics after a delay after the\nlast editor event.\n\nDefault: 150": "是否仅在最后一次编辑器事件后经过一段延迟才显示行内诊断。\n\n默认值：150",

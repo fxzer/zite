@@ -7,6 +7,14 @@
     "name": "复制",
     "description": "将所选文本复制到剪贴板。"
   },
+  "terminal::OpenOutputInEditor": {
+    "name": "在编辑器中打开输出",
+    "description": "在新的未命名缓冲区中打开终端输出。"
+  },
+  "terminal::OpenSelectionInEditor": {
+    "name": "在编辑器中打开所选内容",
+    "description": "在新的未命名缓冲区中打开终端中选中的文本。"
+  },
   "terminal::Paste": {
     "name": "粘贴",
     "description": "从剪贴板粘贴。"
