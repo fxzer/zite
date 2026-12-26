@@ -210,6 +210,10 @@ impl MarkdownElement {
             return;
         }
 
+        let colors = self.style.effective_theme(cx).colors();
+        let border_color = colors.border;
+        let header_background = colors.title_bar_background;
+        let alternating_row_background = colors.panel_background;
         let total_rows = table.header.len() + table.body.len();
         let mut grid_occupied = vec![vec![false; max_column_count]; total_rows];
 
@@ -227,7 +231,7 @@ impl MarkdownElement {
                 })
                 .mb_2()
                 .border(px(1.5))
-                .border_color(cx.theme().colors().border)
+                .border_color(border_color)
                 .rounded_sm()
                 .overflow_hidden(),
             &table.source_range,
@@ -261,15 +265,13 @@ impl MarkdownElement {
                     .flex_col()
                     .when(column_index > 0, |this| this.border_l_1())
                     .when(row_index > 0, |this| this.border_t_1())
-                    .border_color(cx.theme().colors().border)
+                    .border_color(border_color)
                     .px_2()
                     .py_1()
                     .h_full()
-                    .when(cell.is_header, |this| {
-                        this.bg(cx.theme().colors().title_bar_background)
-                    })
+                    .when(cell.is_header, |this| this.bg(header_background))
                     .when(!cell.is_header && row_index % 2 == 1, |this| {
-                        this.bg(cx.theme().colors().panel_background)
+                        this.bg(alternating_row_background)
                     });
 
                 cell_div = match cell.alignment {
@@ -329,9 +331,9 @@ impl MarkdownElement {
                     div()
                         .when(column_index > 0, |this| this.border_l_1())
                         .when(row_index > 0, |this| this.border_t_1())
-                        .border_color(cx.theme().colors().border)
+                        .border_color(border_color)
                         .when(row_index % 2 == 1, |this| {
-                            this.bg(cx.theme().colors().panel_background)
+                            this.bg(alternating_row_background)
                         }),
                     &table.source_range,
                     markdown_end,

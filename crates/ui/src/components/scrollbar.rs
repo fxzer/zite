@@ -1,4 +1,4 @@
-use std::{any::Any, fmt::Debug, ops::Not, time::Duration};
+use std::{any::Any, fmt::Debug, ops::Not, sync::Arc, time::Duration};
 use web_time::Instant;
 
 use gpui::{
@@ -13,7 +13,7 @@ use gpui::{
 };
 use gpui_util::ResultExt;
 use smallvec::SmallVec;
-use theme::ActiveTheme as _;
+use theme::{ActiveTheme as _, Theme};
 
 use std::ops::Range;
 
@@ -77,6 +77,7 @@ where
 {
     let element_id = config.id.take().unwrap_or_else(|| caller_location.into());
     let track_color = config.track_color;
+    let theme = config.theme.clone();
     let has_border = config.border;
     let reveal_policy = config.reveal_policy;
 
@@ -88,6 +89,7 @@ where
     state.update(cx, |state, cx| {
         state.0.update(cx, |state, _cx| {
             state.update_colors(track_color, has_border);
+            state.theme = theme;
             state.reveal_policy = reveal_policy;
         })
     });
@@ -388,6 +390,7 @@ pub struct Scrollbars<T: ScrollableHandle = ScrollHandle> {
     style: Option<ScrollbarStyle>,
     reveal_policy: ScrollbarRevealPolicy,
     track_color: Option<Hsla>,
+    theme: Option<Arc<Theme>>,
     border: bool,
 }
 
@@ -416,6 +419,7 @@ impl Scrollbars {
             style: None,
             reveal_policy: ScrollbarRevealPolicy::default(),
             track_color: None,
+            theme: None,
             border: false,
         }
     }
@@ -456,6 +460,7 @@ impl<ScrollHandle: ScrollableHandle> Scrollbars<ScrollHandle> {
             visibility,
             get_visibility,
             track_color,
+            theme,
             border,
             style,
             reveal_policy,
@@ -468,6 +473,7 @@ impl<ScrollHandle: ScrollableHandle> Scrollbars<ScrollHandle> {
             tracked_entity: tracked_entity_id,
             visibility,
             track_color,
+            theme,
             border,
             get_visibility,
             style,
@@ -487,6 +493,11 @@ impl<ScrollHandle: ScrollableHandle> Scrollbars<ScrollHandle> {
 
     pub fn reveal_policy(mut self, reveal_policy: ScrollbarRevealPolicy) -> Self {
         self.reveal_policy = reveal_policy;
+        self
+    }
+
+    pub fn theme(mut self, theme: Arc<Theme>) -> Self {
+        self.theme = Some(theme);
         self
     }
 
@@ -649,6 +660,7 @@ struct ScrollbarState<T: ScrollableHandle = ScrollHandle> {
     get_visibility: fn(&App) -> ShowScrollbar,
     visibility: Point<ReservedSpace>,
     track_color: Option<TrackColors>,
+    theme: Option<Arc<Theme>>,
     reveal_policy: ScrollbarRevealPolicy,
     show_state: VisibilityState,
     style: ScrollbarStyle,
@@ -675,6 +687,7 @@ impl<T: ScrollableHandle> ScrollbarState<T> {
                 background: color,
                 has_border: config.border,
             }),
+            theme: config.theme,
             show_behavior,
             get_visibility: config.get_visibility,
             style: config.style.unwrap_or_default(),
@@ -1394,12 +1407,11 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
 
         let bounds = Bounds::new(self.origin + origin, size);
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            let colors = cx.theme().colors();
-
             let capture_phase;
 
             if self.state.read(cx).visible() {
                 let state = self.state.read(cx);
+                let colors = state.theme.as_ref().unwrap_or_else(|| cx.theme()).colors();
                 let thumb_state = &state.thumb_state;
                 let style = state.style;
 
@@ -1431,7 +1443,7 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
 
                     let blend_color = track_config
                         .as_ref()
-                        .map(|(_, colors)| colors.background)
+                        .map(|(_, track_colors)| track_colors.background)
                         .unwrap_or(colors.surface_background);
 
                     let blending_color = if hovered || reserved_space.needs_scroll_track() {
@@ -1446,10 +1458,10 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
                         thumb_color.fade_out(fade);
                     }
 
-                    if let Some((track_bounds, colors)) = track_config {
-                        let has_border = colors.has_border;
+                    if let Some((track_bounds, track_colors)) = track_config {
+                        let has_border = track_colors.has_border;
 
-                        let mut track_color = colors.background;
+                        let mut track_color = track_colors.background;
                         if let Some(fade) = autohide_fade
                             && !has_border
                         {
@@ -1470,7 +1482,7 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
                             .unwrap_or_default();
 
                         let border_color = if has_border {
-                            cx.theme().colors().border_variant.opacity(0.6)
+                            colors.border_variant.opacity(0.6)
                         } else {
                             Hsla::transparent_black()
                         };

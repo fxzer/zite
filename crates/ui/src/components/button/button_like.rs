@@ -486,6 +486,9 @@ pub struct ButtonLike {
     pub(super) disabled: bool,
     pub(super) selected: bool,
     pub(super) selected_style: Option<ButtonStyle>,
+    pub(super) background: Option<Hsla>,
+    pub(super) hover_background: Option<Hsla>,
+    pub(super) active_background: Option<Hsla>,
     pub(super) width: Option<DefiniteLength>,
     pub(super) height: Option<DefiniteLength>,
     pub(super) layer: Option<ElevationIndex>,
@@ -521,6 +524,9 @@ impl ButtonLike {
             disabled: false,
             selected: false,
             selected_style: None,
+            background: None,
+            hover_background: None,
+            active_background: None,
             width: None,
             height: None,
             size: ButtonSize::Default,
@@ -754,6 +760,14 @@ impl RenderOnce for ButtonLike {
             ButtonStyle::Outlined | ButtonStyle::OutlinedGhost | ButtonStyle::OutlinedCustom(_)
         );
 
+        let enabled_style = style.enabled(self.layer, cx);
+        let hovered_background = self
+            .hover_background
+            .unwrap_or_else(|| style.hovered(self.layer, cx).background);
+        let active_background = self
+            .active_background
+            .unwrap_or_else(|| style.active(cx).background);
+
         self.base
             .h_flex()
             .id(self.id.clone())
@@ -802,8 +816,8 @@ impl RenderOnce for ButtonLike {
                 }
                 ButtonSize::None => this.px_px(),
             })
-            .border_color(style.enabled(self.layer, cx).border_color)
-            .bg(style.enabled(self.layer, cx).background)
+            .border_color(enabled_style.border_color)
+            .bg(self.background.unwrap_or(enabled_style.background))
             .when(self.disabled, |this| {
                 if self.cursor_style == CursorStyle::PointingHand {
                     this.cursor_not_allowed()
@@ -812,9 +826,7 @@ impl RenderOnce for ButtonLike {
                 }
             })
             .when(!self.disabled, |this| {
-                let hovered_style = style.hovered(self.layer, cx);
-                let focus_color =
-                    |refinement: StyleRefinement| refinement.bg(hovered_style.background);
+                let focus_color = |refinement: StyleRefinement| refinement.bg(hovered_background);
 
                 this.cursor(self.cursor_style)
                     .hover(focus_color)
@@ -827,7 +839,7 @@ impl RenderOnce for ButtonLike {
                             this.focus_visible(focus_color)
                         }
                     })
-                    .active(|active| active.bg(style.active(cx).background))
+                    .active(|active| active.bg(active_background))
             })
             .when_some(
                 self.on_right_click.filter(|_| !self.disabled),

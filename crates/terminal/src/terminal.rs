@@ -38,6 +38,7 @@ use util::{ResultExt as _, paths::PathStyle, truncate_and_trailoff};
 use std::os::unix::process::ExitStatusExt;
 use std::{
     borrow::Cow,
+    cell::OnceCell,
     cmp::{self, min},
     fmt::{self, Display, Formatter},
     ops::{BitOr, BitOrAssign, Deref, Range as StdRange},
@@ -495,7 +496,7 @@ pub struct Content {
     pub display_offset: usize,
     pub columns: usize,
     pub screen_lines: usize,
-    pub selection_text: Option<String>,
+    selection_text: OnceCell<Option<String>>,
     pub selection: Option<SelectionRange>,
     pub cursor: Cursor,
     pub cursor_char: char,
@@ -1953,6 +1954,15 @@ impl Terminal {
         &self.last_content
     }
 
+    /// The selected text as of the first call after the latest sync, which locks the terminal.
+    /// Sync doesn't build it, since copying a large selection on every frame is slow.
+    pub fn selection_text(&self) -> Option<&str> {
+        self.last_content
+            .selection_text
+            .get_or_init(|| selection_text(&self.term.lock_unfair()))
+            .as_deref()
+    }
+
     pub fn set_cursor_shape(&mut self, cursor_shape: SettingsCursorShape) {
         set_default_cursor_style(&mut self.term_config, cursor_shape);
         apply_config(&self.term, &self.term_config);
@@ -2478,6 +2488,10 @@ impl Terminal {
         self.last_content.mode.intersects(Modes::MOUSE_MODE) && !shift
     }
 
+    fn can_open_links(&self, shift: bool, cx: &App) -> bool {
+        TerminalSettings::get_global(cx).open_links_in_mouse_mode || !self.mouse_mode(shift)
+    }
+
     pub fn mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
         let position = e.position - self.last_content.terminal_bounds.bounds.origin;
         if self.mouse_mode(e.modifiers.shift) {
@@ -2507,9 +2521,23 @@ impl Terminal {
                     }
                 }
             }
-        } else {
-            self.schedule_find_hyperlink(e.modifiers, e.position, cx);
+            // A drag that did not start on a link belongs to the app, so
+            // releasing over a link will not open it.
+            if e.pressed_button.is_some()
+                && !self.mouse_down_hyperlink.as_ref().is_some_and(|hyperlink| {
+                    hyperlink.range.contains(grid_point(
+                        position,
+                        self.last_content.terminal_bounds,
+                        self.last_content.display_offset,
+                    ))
+                })
+            {
+                self.clear_hyperlink(cx);
+                cx.notify();
+                return;
+            }
         }
+        self.schedule_find_hyperlink(e.modifiers, e.position, cx);
         cx.notify();
     }
 
@@ -2522,6 +2550,7 @@ impl Terminal {
         if self.selection_phase == SelectionPhase::Selecting
             || !modifiers.secondary()
             || !self.last_content.terminal_bounds.bounds.contains(&position)
+            || !self.can_open_links(modifiers.shift, cx)
         {
             self.clear_hyperlink(cx);
             return;
@@ -2654,8 +2683,7 @@ impl Terminal {
 
         if e.button == MouseButton::Left
             && e.modifiers.secondary()
-            && (TerminalSettings::get_global(cx).open_links_in_mouse_mode
-                || !self.mouse_mode(e.modifiers.shift))
+            && self.can_open_links(e.modifiers.shift, cx)
         {
             self.mouse_down_hyperlink = self.find_hyperlink_at_point(point);
 

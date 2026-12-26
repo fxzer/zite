@@ -96,6 +96,10 @@ actions!(
     [
         /// Reruns the last executed task in the terminal.
         RerunTask,
+        /// Opens the terminal output in a new untitled buffer.
+        OpenOutputInEditor,
+        /// Opens the selected terminal text in a new untitled buffer.
+        OpenSelectionInEditor,
     ]
 );
 
@@ -525,6 +529,7 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let has_selection = self.terminal.read(cx).selection_text().is_some();
         let context_menu = ContextMenu::build(window, cx, |menu, _, _| {
             menu.context(self.focus_handle.clone())
                 .when(self.shows_workspace_actions(), |menu| {
@@ -544,6 +549,13 @@ impl TerminalView {
                     },
                 )
                 .action(t!("Select All"), Box::new(SelectAll))
+                .action(t!("Open Output in Editor"), Box::new(OpenOutputInEditor))
+                .when(has_selection, |menu| {
+                    menu.action(
+                        t!("Open Selection in Editor"),
+                        Box::new(OpenSelectionInEditor),
+                    )
+                })
                 .when(
                     !matches!(self.mode, TerminalMode::Embedded { .. }),
                     |menu| menu.action(t!("Clear"), Box::new(Clear)),
@@ -825,6 +837,71 @@ impl TerminalView {
     fn toggle_vi_mode(&mut self, _: &ToggleViMode, _: &mut Window, cx: &mut Context<Self>) {
         self.terminal.update(cx, |term, _| term.toggle_vi_mode());
         cx.notify();
+    }
+
+    fn open_output_in_editor(
+        &mut self,
+        _: &OpenOutputInEditor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let content = self.terminal.read(cx).get_content();
+        self.open_text_in_editor(content, window, cx);
+    }
+
+    fn open_selection_in_editor(
+        &mut self,
+        _: &OpenSelectionInEditor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(content) = self
+            .terminal
+            .read(cx)
+            .selection_text()
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        self.open_text_in_editor(content, window, cx);
+    }
+
+    fn open_text_in_editor(
+        &mut self,
+        content: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return;
+        };
+
+        let project = workspace.read(cx).project().clone();
+
+        window
+            .spawn(cx, async move |cx| {
+                let buffer = project
+                    .update(cx, |project, cx| project.create_buffer(None, true, cx))
+                    .await?;
+
+                buffer.update(cx, |buffer, cx| {
+                    buffer.set_text(content, cx);
+                });
+
+                workspace.update_in(cx, |workspace, window, cx| {
+                    workspace.add_item_to_active_pane(
+                        Box::new(cx.new(|cx| {
+                            Editor::for_buffer(buffer, Some(project.clone()), window, cx)
+                        })),
+                        None,
+                        true,
+                        window,
+                        cx,
+                    );
+                })?;
+                anyhow::Ok(())
+            })
+            .detach_and_log_err(cx);
     }
 
     pub fn should_show_cursor(&self, focused: bool, cx: &mut Context<Self>) -> bool {
@@ -1365,6 +1442,8 @@ impl Render for TerminalView {
             .on_action(cx.listener(TerminalView::scroll_to_top))
             .on_action(cx.listener(TerminalView::scroll_to_bottom))
             .on_action(cx.listener(TerminalView::toggle_vi_mode))
+            .on_action(cx.listener(TerminalView::open_output_in_editor))
+            .on_action(cx.listener(TerminalView::open_selection_in_editor))
             .on_action(cx.listener(TerminalView::show_character_palette))
             .on_action(cx.listener(TerminalView::select_all))
             .on_action(cx.listener(TerminalView::rerun_task))
@@ -1992,10 +2071,9 @@ impl SearchableItem for TerminalView {
     ) -> String {
         self.terminal()
             .read(cx)
-            .last_content
-            .selection_text
-            .clone()
+            .selection_text()
             .unwrap_or_default()
+            .to_owned()
     }
 
     /// Focus match at given index into the Vec of matches

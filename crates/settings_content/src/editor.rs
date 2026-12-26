@@ -998,6 +998,8 @@ pub struct SearchSettingsContent {
     pub center_on_match: Option<bool>,
     /// Start searching as you type in project search, without pressing Enter.
     pub search_on_type: Option<bool>,
+    /// Whether to move focus to the results when confirming a project search with Enter.
+    pub focus_results_on_confirm: Option<bool>,
 }
 
 /// Whether to allow drag and drop text selection in buffer.

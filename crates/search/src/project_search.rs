@@ -2432,6 +2432,9 @@ impl ProjectSearchView {
                         editor.scroll(Point::default(), window, cx);
                     });
                     if phase == SearchPhase::Confirmed
+                        && EditorSettings::get_global(cx)
+                            .search
+                            .focus_results_on_confirm
                         && self.query_editor.focus_handle(cx).is_focused(window)
                     {
                         self.focus_results_editor(window, cx);

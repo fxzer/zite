@@ -67,6 +67,10 @@ pub struct MarkdownPreviewView {
     image_cache: Entity<RetainAllImageCache>,
     base_directory: Option<PathBuf>,
     pending_update_task: Option<Task<Result<()>>>,
+    // The old document stays visible until its replacement finishes parsing.
+    source_revision: usize,
+    submitted_source_revision: usize,
+    rendered_source_revision: usize,
     hovered_url: Option<SharedString>,
     mode: MarkdownPreviewMode,
     /// Search results depend on the parsed markdown, which lags behind the source while a
@@ -316,7 +320,9 @@ impl MarkdownPreviewView {
                         this.sync_active_root_block(cx);
                         let is_parsing = markdown.read(cx).is_parsing();
                         if this.markdown_parse_pending && !is_parsing {
+                            this.rendered_source_revision = this.submitted_source_revision;
                             cx.emit(SearchEvent::MatchesInvalidated);
+                            cx.notify();
                         }
                         this.markdown_parse_pending = is_parsing;
                     },
@@ -327,6 +333,9 @@ impl MarkdownPreviewView {
                 image_cache: RetainAllImageCache::new(cx),
                 base_directory: None,
                 pending_update_task: None,
+                source_revision: 0,
+                submitted_source_revision: 0,
+                rendered_source_revision: 0,
                 hovered_url: None,
                 mode,
                 markdown_parse_pending: false,
@@ -453,6 +462,7 @@ impl MarkdownPreviewView {
                         this.update_markdown_from_active_editor(true, false, window, cx);
                     }
                     EditorEvent::FileHandleChanged => {
+                        this.source_revision += 1;
                         this.base_directory =
                             Self::get_folder_for_active_editor(editor.read(cx), cx);
                         this.update_markdown_from_active_editor(false, false, window, cx);
@@ -480,6 +490,7 @@ impl MarkdownPreviewView {
         );
 
         self.base_directory = Self::get_folder_for_active_editor(editor.read(cx), cx);
+        self.source_revision += 1;
         self.hovered_url = None;
         self.active_editor = Some(EditorState {
             editor,
@@ -597,6 +608,10 @@ impl MarkdownPreviewView {
                         markdown.reset(contents, cx);
                     });
                     view.markdown_parse_pending = view.markdown.read(cx).is_parsing();
+                    view.submitted_source_revision = view.source_revision;
+                    if !view.markdown_parse_pending {
+                        view.rendered_source_revision = view.submitted_source_revision;
+                    }
                     view.sync_preview_to_source_index(selection_start, should_reveal_selection, cx);
                     cx.emit(SearchEvent::MatchesInvalidated);
                 }
@@ -935,18 +950,23 @@ impl MarkdownPreviewView {
         });
     }
 
-    /// Returns the theme chosen in `markdown_preview_theme`, or `None` if the
-    /// user hasn't set one or it can't be resolved.
-    fn resolve_preview_theme(&self, cx: &App) -> Option<Arc<Theme>> {
+    /// Returns the theme chosen in `markdown_preview_theme`, or falls back to
+    /// the active theme when unset or missing.
+    fn resolve_preview_theme(&self, cx: &App) -> Arc<Theme> {
         let theme_settings = ThemeSettings::get_global(cx);
-        let theme_selection = theme_settings.markdown_preview_theme.as_ref()?;
-        let theme_name = theme_selection.name(SystemAppearance::global(cx).0);
-        ThemeRegistry::global(cx).get(&theme_name.0).ok()
+        theme_settings
+            .markdown_preview_theme
+            .as_ref()
+            .and_then(|theme_selection| {
+                let theme_name = theme_selection.name(SystemAppearance::global(cx).0);
+                ThemeRegistry::global(cx).get(&theme_name.0).ok()
+            })
+            .unwrap_or_else(|| cx.theme().clone())
     }
 
     fn render_markdown_element(
         &self,
-        preview_theme: &Option<Arc<Theme>>,
+        theme: &Arc<Theme>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> MarkdownElement {
@@ -957,6 +977,7 @@ impl MarkdownPreviewView {
         let source_project_path = active_editor
             .as_ref()
             .and_then(|editor| Self::project_path_for_active_editor(editor.read(cx), cx));
+        let source_revision = self.rendered_source_revision;
 
         let mut project = None;
         let mut workspace_directory = None;
@@ -968,17 +989,8 @@ impl MarkdownPreviewView {
             project = Some(project_entity);
         }
 
-        let markdown_style = if let Some(theme) = preview_theme {
-            MarkdownStyle::themed_with_overrides(
-                MarkdownFont::Preview,
-                theme.colors(),
-                theme.syntax(),
-                window,
-                cx,
-            )
-        } else {
-            MarkdownStyle::themed(MarkdownFont::Preview, window, cx)
-        };
+        let markdown_style =
+            MarkdownStyle::themed_with_overrides(MarkdownFont::Preview, theme, window, cx);
 
         let mut markdown_element = MarkdownElement::new(self.markdown.clone(), markdown_style)
             .code_block_renderer(CodeBlockRenderer::Default {
@@ -1010,11 +1022,19 @@ impl MarkdownPreviewView {
                     handle_url_click(
                         url,
                         &view_handle,
+                        source_revision,
                         base_directory.clone(),
                         &workspace,
                         window,
                         cx,
                     );
+                }
+            })
+            .can_open_image_fallback({
+                let view = cx.entity().downgrade();
+                let workspace = self.workspace.clone();
+                move |window, cx| {
+                    request_preview_link_trust(&view, source_revision, &workspace, window, cx)
                 }
             })
             .on_url_hover({
@@ -1106,9 +1126,50 @@ impl MarkdownPreviewView {
     }
 }
 
+fn request_preview_link_trust(
+    view: &WeakEntity<MarkdownPreviewView>,
+    source_revision: usize,
+    workspace: &WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Task<bool> {
+    let Ok(Some((source_path, source_project))) = view.read_with(cx, |view, cx| {
+        if view.source_revision != source_revision {
+            return None;
+        }
+        let editor = view.active_editor.as_ref()?.editor.read(cx);
+        let source_path = MarkdownPreviewView::project_path_for_active_editor(editor, cx);
+        Some((source_path, editor.project().cloned()))
+    }) else {
+        return Task::ready(false);
+    };
+    let Some(source_path) = source_path else {
+        return Task::ready(true);
+    };
+    let Some(source_project) = source_project else {
+        return Task::ready(false);
+    };
+    let Ok(trusted) = workspace.update(cx, |workspace, cx| {
+        if workspace.project() != &source_project {
+            return Task::ready(false);
+        }
+        workspace.request_link_source_trust(source_path.worktree_id, window, cx)
+    }) else {
+        return Task::ready(false);
+    };
+    let view = view.clone();
+    cx.spawn(async move |cx| {
+        trusted.await
+            && view
+                .read_with(cx, |view, _| view.source_revision == source_revision)
+                .unwrap_or(false)
+    })
+}
+
 fn handle_url_click(
     url: SharedString,
     view: &WeakEntity<MarkdownPreviewView>,
+    source_revision: usize,
     base_directory: Option<PathBuf>,
     workspace: &WeakEntity<Workspace>,
     window: &mut Window,
@@ -1122,6 +1183,9 @@ fn handle_url_click(
             let slug = SharedString::from(fragment.to_string());
             window.defer(cx, move |window, cx| {
                 if let Some(view) = view.upgrade() {
+                    if view.read(cx).source_revision != source_revision {
+                        return;
+                    }
                     let markdown = view.read(cx).markdown.clone();
                     let active_editor = view
                         .read(cx)
@@ -1147,15 +1211,34 @@ fn handle_url_click(
             });
         }
     } else {
-        open_preview_url(
-            SharedString::from(path_part.to_string()),
-            fragment.map(|fragment| SharedString::from(fragment.to_string())),
-            base_directory,
-            Some(view.clone()),
-            workspace,
-            window,
-            cx,
-        );
+        let permission = request_preview_link_trust(view, source_revision, workspace, window, cx);
+        let path_part = SharedString::from(path_part.to_string());
+        let fragment = fragment.map(|fragment| SharedString::from(fragment.to_string()));
+        let view = view.clone();
+        let workspace = workspace.clone();
+        window
+            .spawn(cx, async move |cx| {
+                if permission.await {
+                    cx.update(|window, cx| {
+                        if view
+                            .read_with(cx, |view, _| view.source_revision == source_revision)
+                            .unwrap_or(false)
+                        {
+                            open_preview_url(
+                                path_part,
+                                fragment,
+                                base_directory,
+                                Some(view),
+                                &workspace,
+                                window,
+                                cx,
+                            );
+                        }
+                    })
+                    .ok();
+                }
+            })
+            .detach();
     }
 }
 
@@ -1652,11 +1735,8 @@ impl Item for MarkdownPreviewView {
 
 impl Render for MarkdownPreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let preview_theme = self.resolve_preview_theme(cx);
-        let bg_color = preview_theme
-            .as_ref()
-            .map(|theme| theme.colors().editor_background)
-            .unwrap_or_else(|| cx.theme().colors().editor_background);
+        let theme = self.resolve_preview_theme(cx);
+        let bg_color = theme.colors().editor_background;
         let preview_font_size = ThemeSettings::get_global(cx).markdown_preview_font_size(cx);
         let hovered_url = self.hovered_url.clone();
         div()
@@ -1696,8 +1776,7 @@ impl Render for MarkdownPreviewView {
                         .restrict_scroll_to_axis()
                         .p_4()
                         .child({
-                            let markdown_element =
-                                self.render_markdown_element(&preview_theme, window, cx);
+                            let markdown_element = self.render_markdown_element(&theme, window, cx);
                             let markdown = self.markdown.clone();
                             let max_width = MarkdownPreviewSettings::get_global(cx).max_width;
                             let content = right_click_menu("markdown-preview-context-menu")

@@ -45,7 +45,7 @@ use parser::{
 };
 use pulldown_cmark::{Alignment, BlockQuoteKind};
 use sum_tree::TreeMap;
-use theme::SyntaxTheme;
+use theme::{SyntaxTheme, Theme};
 use ui::{Checkbox, CopyButton, ScrollAxes, Scrollbars, Tooltip, WithScrollbar, prelude::*};
 use util::ResultExt;
 
@@ -119,6 +119,9 @@ pub struct MarkdownStyle {
     pub prevent_mouse_interaction: bool,
     pub table_columns_min_size: bool,
     pub soft_break_as_hard_break: bool,
+    /// Theme used for palette lookups during rendering. Falls back to the
+    /// active theme when `None`.
+    pub theme: Option<Arc<Theme>>,
 }
 
 impl Default for MarkdownStyle {
@@ -148,6 +151,7 @@ impl Default for MarkdownStyle {
             prevent_mouse_interaction: false,
             table_columns_min_size: false,
             soft_break_as_hard_break: false,
+            theme: None,
         }
     }
 }
@@ -160,21 +164,20 @@ pub enum MarkdownFont {
 
 impl MarkdownStyle {
     pub fn themed(font: MarkdownFont, window: &Window, cx: &App) -> Self {
-        let colors = cx.theme().colors();
-        let syntax = cx.theme().syntax().clone();
-        Self::themed_with_overrides(font, colors, &syntax, window, cx)
+        Self::themed_with_overrides(font, cx.theme(), window, cx)
     }
 
-    /// Like [`Self::themed`], but takes explicit [`ThemeColors`] and
-    /// [`SyntaxTheme`] so callers (e.g. the markdown preview) can render the
-    /// markdown using a theme other than the active editor theme.
+    /// Like [`Self::themed`], but takes an explicit theme so callers (e.g. the
+    /// markdown preview) can render markdown using a theme other than the active
+    /// editor theme.
     pub fn themed_with_overrides(
         font: MarkdownFont,
-        colors: &theme::ThemeColors,
-        syntax: &Arc<SyntaxTheme>,
+        theme: &Arc<Theme>,
         window: &Window,
         cx: &App,
     ) -> Self {
+        let colors = theme.colors();
+        let status = theme.status();
         let theme_settings = ThemeSettings::get_global(cx);
         let is_preview = matches!(font, MarkdownFont::Preview);
 
@@ -218,20 +221,18 @@ impl MarkdownStyle {
 
         let style = MarkdownStyle {
             base_text_style: text_style.clone(),
-            syntax: syntax.clone(),
+            syntax: theme.syntax().clone(),
             selection_background_color: colors.element_selection_background,
             rule_color: colors.border,
             block_quote_border_color: colors.border,
-            block_quote_kind_colors: {
-                let status = cx.theme().status();
-                BlockQuoteKindColors {
-                    note: status.info,
-                    tip: status.success,
-                    important: status.info,
-                    warning: status.warning,
-                    caution: status.error,
-                }
+            block_quote_kind_colors: BlockQuoteKindColors {
+                note: status.info,
+                tip: status.success,
+                important: status.info,
+                warning: status.warning,
+                caution: status.error,
             },
+            theme: Some(theme.clone()),
             code_block_overflow_x_scroll: true,
             code_block: StyleRefinement {
                 padding: EdgesRefinement {
@@ -367,9 +368,13 @@ impl MarkdownStyle {
     }
 
     pub fn with_muted_text(mut self, cx: &App) -> Self {
-        let colors = cx.theme().colors();
+        let colors = self.effective_theme(cx).colors();
         self.base_text_style.color = colors.text_muted;
         self
+    }
+
+    pub(crate) fn effective_theme<'a>(&'a self, cx: &'a App) -> &'a Arc<Theme> {
+        self.theme.as_ref().unwrap_or_else(|| cx.theme())
     }
 }
 
@@ -1332,6 +1337,7 @@ pub struct MarkdownElement {
     code_block_renderer: CodeBlockRenderer,
     table_actions: Option<TableActionsFn>,
     on_url_click: Option<Rc<dyn Fn(SharedString, &mut Window, &mut App)>>,
+    can_open_image_fallback: Option<Rc<dyn Fn(&mut Window, &mut App) -> Task<bool>>>,
     on_url_hover: Option<UrlHoverCallback>,
     code_span_link: Option<CodeSpanLinkCallback>,
     on_source_click: Option<SourceClickCallback>,
@@ -1353,6 +1359,7 @@ impl MarkdownElement {
             },
             table_actions: None,
             on_url_click: None,
+            can_open_image_fallback: None,
             on_url_hover: None,
             code_span_link: None,
             on_source_click: None,
@@ -1401,6 +1408,15 @@ impl MarkdownElement {
         handler: impl Fn(SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_url_click = Some(Rc::new(handler));
+        self
+    }
+
+    /// Controls whether a standalone failed image can open its original URL.
+    pub fn can_open_image_fallback(
+        mut self,
+        check: impl Fn(&mut Window, &mut App) -> Task<bool> + 'static,
+    ) -> Self {
+        self.can_open_image_fallback = Some(Rc::new(check));
         self
     }
 
@@ -1554,6 +1570,7 @@ impl MarkdownElement {
             } else {
                 wrapper
             };
+            let can_open_image_fallback = self.can_open_image_fallback.clone();
             wrapper.child(
                 img(source)
                     .id(("markdown-image", range.start))
@@ -1569,6 +1586,7 @@ impl MarkdownElement {
                             dest_url.clone(),
                             alt_text.clone(),
                             fallback_opens_image_url,
+                            can_open_image_fallback.clone(),
                         )
                     }),
             )
@@ -1720,7 +1738,7 @@ impl MarkdownElement {
                     .w_full()
                     .mb_2()
                     .border_1()
-                    .border_color(cx.theme().colors().border)
+                    .border_color(self.style.effective_theme(cx).colors().border)
                     .rounded_sm()
                     .overflow_hidden(),
                 content_range,
@@ -1779,6 +1797,7 @@ impl MarkdownElement {
         cell_style: MetadataCellStyle,
         cx: &App,
     ) {
+        let colors = self.style.effective_theme(cx).colors();
         builder.push_div(
             div()
                 .flex()
@@ -1786,19 +1805,17 @@ impl MarkdownElement {
                 .min_w_0()
                 .px_2()
                 .py_1()
-                .border_color(cx.theme().colors().border)
+                .border_color(colors.border)
                 .when(cell_style.row_index > 0, |this| this.border_t_1())
                 .when(!cell_style.is_key, |this| this.border_l_1())
-                .when(cell_style.is_key, |this| {
-                    this.bg(cx.theme().colors().panel_background)
-                }),
+                .when(cell_style.is_key, |this| this.bg(colors.panel_background)),
             block_range,
             markdown_end,
         );
 
         let text_style = if cell_style.is_key {
             TextStyleRefinement {
-                color: Some(cx.theme().colors().text_muted),
+                color: Some(colors.text_muted),
                 font_weight: Some(FontWeight::SEMIBOLD),
                 ..Default::default()
             }
@@ -2108,7 +2125,10 @@ impl MarkdownElement {
                 let text_style = self.style.base_text_style.clone();
                 let font_id = window.text_system().resolve_font(&text_style.font());
                 let font_size = text_style.font_size.to_pixels(window.rem_size());
-                let em_width = window.text_system().em_width(font_id, font_size).unwrap();
+                let text_system = window.text_system();
+                let em_width = text_system
+                    .em_width(font_id, font_size)
+                    .unwrap_or_else(|_| text_system.em_layout_width(font_id, font_size));
                 window.request_autoscroll(Bounds::from_corners(
                     point(position.x - 3. * em_width, position.y - 3. * line_height),
                     point(position.x + 3. * em_width, position.y + 3. * line_height),
@@ -2161,9 +2181,11 @@ impl Element for MarkdownElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (gpui::LayoutId, Self::RequestLayoutState) {
+        let theme = self.style.effective_theme(cx).clone();
+        let colors = theme.colors();
+
         let highlights = {
             let markdown = self.markdown.read(cx);
-            let colors = cx.theme().colors();
             let selection = &markdown.selection;
             MarkdownHighlights {
                 search_highlights: markdown.search_highlights.clone(),
@@ -2236,8 +2258,8 @@ impl Element for MarkdownElement {
                     if self.show_root_block_markers {
                         builder.pop_root_block(
                             active_root_block == Some(*root_block_index),
-                            cx.theme().colors().border,
-                            cx.theme().colors().border_variant,
+                            colors.border,
+                            colors.border_variant,
                         );
                     }
                 }
@@ -2348,9 +2370,10 @@ impl Element for MarkdownElement {
                                         let scrollbars = Scrollbars::new(ScrollAxes::Horizontal)
                                             .id(("markdown-code-block-scrollbar", range.start))
                                             .tracked_scroll_handle(scroll_handle)
+                                            .theme(theme.clone())
                                             .with_track_along(
                                                 ScrollAxes::Horizontal,
-                                                cx.theme().colors().editor_background,
+                                                colors.editor_background,
                                             )
                                             .notify_content();
 
@@ -2368,7 +2391,7 @@ impl Element for MarkdownElement {
                                         parent_container = parent_container
                                             .rounded_md()
                                             .border_1()
-                                            .border_color(cx.theme().colors().border_variant);
+                                            .border_color(colors.border_variant);
                                     }
 
                                     parent_container.style().refine(&self.style.code_block);
@@ -2494,7 +2517,7 @@ impl Element for MarkdownElement {
                         }),
                         MarkdownTag::Strong => builder.push_text_style(TextStyleRefinement {
                             font_weight: Some(FontWeight::BOLD),
-                            color: Some(cx.theme().colors().text),
+                            color: Some(colors.text),
                             ..Default::default()
                         }),
                         MarkdownTag::Strikethrough => {
@@ -2589,12 +2612,13 @@ impl Element for MarkdownElement {
                                     })
                                     .mb_2()
                                     .border(px(1.5))
-                                    .border_color(cx.theme().colors().border)
+                                    .border_color(colors.border)
                                     .rounded_sm()
                                     .restrict_scroll_to_axis()
                                     .custom_scrollbars(
                                         Scrollbars::new(ScrollAxes::Horizontal)
                                             .id(("markdown-table-scrollbar", range.start))
+                                            .theme(theme.clone())
                                             .notify_content(),
                                         window,
                                         cx,
@@ -2628,14 +2652,12 @@ impl Element for MarkdownElement {
                                 .h_full()
                                 .when(col_index > 0, |this| this.border_l_1())
                                 .when(row_index > 0, |this| this.border_t_1())
-                                .border_color(cx.theme().colors().border)
+                                .border_color(colors.border)
                                 .px(self.style.table_cell_padding.x)
                                 .py(self.style.table_cell_padding.y)
-                                .when(is_header, |this| {
-                                    this.bg(cx.theme().colors().title_bar_background)
-                                })
+                                .when(is_header, |this| this.bg(colors.title_bar_background))
                                 .when(!is_header && row_index % 2 == 1, |this| {
-                                    this.bg(cx.theme().colors().panel_background)
+                                    this.bg(colors.panel_background)
                                 });
 
                             cell_div = match alignment {
@@ -2716,7 +2738,7 @@ impl Element for MarkdownElement {
                                 let button_row = h_flex()
                                     .gap_0p5()
                                     .absolute()
-                                    .bg(cx.theme().colors().editor_background)
+                                    .bg(colors.editor_background)
                                     .when_else(
                                         use_hover,
                                         |this| {
@@ -2746,6 +2768,7 @@ impl Element for MarkdownElement {
                                                 range.end,
                                                 code,
                                                 self.markdown.clone(),
+                                                theme.clone(),
                                             ))
                                         },
                                     );
@@ -2985,6 +3008,7 @@ fn image_fallback_element(
     dest_url: SharedString,
     alt_text: Option<SharedString>,
     open_image_url_on_click: bool,
+    can_open: Option<Rc<dyn Fn(&mut Window, &mut App) -> Task<bool>>>,
 ) -> AnyElement {
     let link_label = alt_text
         .filter(|alt| !alt.is_empty())
@@ -3000,8 +3024,21 @@ fn image_fallback_element(
             "Image failed to load. Open `zite: log` for more details."
         )))
         .when(open_image_url_on_click, |this| {
-            this.cursor_pointer()
-                .on_click(move |_, _, cx| cx.open_url(&dest_url))
+            this.cursor_pointer().on_click(move |_, window, cx| {
+                if let Some(check) = &can_open {
+                    let permission = check(window, cx);
+                    let dest_url = dest_url.clone();
+                    window
+                        .spawn(cx, async move |cx| {
+                            if permission.await {
+                                cx.update(|_, cx| cx.open_url(&dest_url)).ok();
+                            }
+                        })
+                        .detach();
+                } else {
+                    cx.open_url(&dest_url);
+                }
+            })
         })
         .into_any_element()
 }
@@ -3087,6 +3124,7 @@ fn render_copy_code_block_button(
     id: usize,
     code: String,
     markdown: Entity<Markdown>,
+    theme: Arc<Theme>,
 ) -> impl IntoElement {
     let id = ElementId::NamedChild(
         Arc::new(ElementId::from((
@@ -3096,7 +3134,9 @@ fn render_copy_code_block_button(
         id.to_string().into(),
     );
 
-    CopyButton::new(id.clone(), code.clone()).custom_on_click({
+    CopyButton::new(id.clone(), code.clone())
+        .theme(theme)
+        .custom_on_click({
         let markdown = markdown;
         move |_window, cx| {
             let id = id.clone();

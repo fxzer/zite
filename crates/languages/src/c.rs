@@ -9,7 +9,7 @@ use lsp::{InitializeParams, LanguageServerBinary, LanguageServerName};
 use project::lsp_store::clangd_ext;
 use serde_json::json;
 use smol::fs;
-use std::{env::consts, future::Future, path::PathBuf, sync::Arc};
+use std::{env::consts, future::Future, ops::Range, path::PathBuf, sync::Arc};
 use util::{ResultExt, fs::remove_matching, maybe, merge_json_value_into};
 
 pub struct CLspAdapter;
@@ -169,6 +169,40 @@ fn ensure_arch_compatibility() -> Result<()> {
     Ok(())
 }
 
+fn highlight_completion_runs(
+    language: &Arc<Language>,
+    source: &str,
+    label: &str,
+    detail: &str,
+    start: usize,
+) -> Vec<(Range<usize>, HighlightId)> {
+    let rope = Rope::from(source);
+    let all_runs = language.highlight_text(&rope, 0..source.len());
+
+    let detail_end = start + detail.len();
+    let detail_range = start..detail_end;
+
+    let label_start = detail_end + 1;
+    let label_range = label_start..label_start + label.len();
+
+    let clip_runs = |target: Range<usize>, target_offset: usize| {
+        all_runs.iter().filter_map(move |(range, highlight_id)| {
+            let clipped_start = range.start.max(target.start);
+            let clipped_end = range.end.min(target.end);
+            (clipped_start < clipped_end).then_some((
+                clipped_start - target.start + target_offset
+                    ..clipped_end - target.start + target_offset,
+                *highlight_id,
+            ))
+        })
+    };
+
+    let offset = label.len() + 1;
+    clip_runs(label_range, 0)
+        .chain(clip_runs(detail_range, offset))
+        .collect()
+}
+
 #[async_trait(?Send)]
 impl super::LspAdapter for CLspAdapter {
     fn name(&self) -> LanguageServerName {
@@ -210,9 +244,10 @@ impl super::LspAdapter for CLspAdapter {
         match completion.kind {
             Some(lsp::CompletionItemKind::FIELD) if completion.detail.is_some() => {
                 let detail = completion.detail.as_ref().unwrap();
-                let text = format!("{} {}", detail, label);
-                let source = Rope::from(format!("struct S {{ {} }}", text).as_str());
-                let runs = language.highlight_text(&source, 11..11 + text.len());
+                let text = format!("{} {}", label, detail);
+                let source = format!("struct S {{ {} {}; }}", detail, label);
+                let start = "struct S { ".len();
+                let runs = highlight_completion_runs(language, &source, &label, detail, start);
                 let filter_range = completion
                     .filter_text
                     .as_deref()
@@ -220,15 +255,16 @@ impl super::LspAdapter for CLspAdapter {
                         text.find(filter_text)
                             .map(|start| start..start + filter_text.len())
                     })
-                    .unwrap_or(detail.len() + 1..text.len());
+                    .unwrap_or(0..label.len());
                 return Some(CodeLabel::new(text, filter_range, runs));
             }
             Some(lsp::CompletionItemKind::CONSTANT | lsp::CompletionItemKind::VARIABLE)
                 if completion.detail.is_some() =>
             {
                 let detail = completion.detail.as_ref().unwrap();
-                let text = format!("{} {}", detail, label);
-                let runs = language.highlight_text(&Rope::from(text.as_str()), 0..text.len());
+                let text = format!("{} {}", label, detail);
+                let source = format!("{} {};", detail, label);
+                let runs = highlight_completion_runs(language, &source, &label, detail, 0);
                 let filter_range = completion
                     .filter_text
                     .as_deref()
@@ -236,15 +272,16 @@ impl super::LspAdapter for CLspAdapter {
                         text.find(filter_text)
                             .map(|start| start..start + filter_text.len())
                     })
-                    .unwrap_or(detail.len() + 1..text.len());
+                    .unwrap_or(0..label.len());
                 return Some(CodeLabel::new(text, filter_range, runs));
             }
             Some(lsp::CompletionItemKind::FUNCTION | lsp::CompletionItemKind::METHOD)
                 if completion.detail.is_some() =>
             {
                 let detail = completion.detail.as_ref().unwrap();
-                let text = format!("{} {}", detail, label);
-                let runs = language.highlight_text(&Rope::from(text.as_str()), 0..text.len());
+                let text = format!("{} {}", label, detail);
+                let source = format!("{} {}", detail, label);
+                let runs = highlight_completion_runs(language, &source, &label, detail, 0);
                 let filter_range = completion
                     .filter_text
                     .as_deref()
@@ -253,12 +290,11 @@ impl super::LspAdapter for CLspAdapter {
                             .map(|start| start..start + filter_text.len())
                     })
                     .unwrap_or_else(|| {
-                        let filter_start = detail.len() + 1;
-                        let filter_end = text
-                            .rfind('(')
-                            .filter(|end| *end > filter_start)
-                            .unwrap_or(text.len());
-                        filter_start..filter_end
+                        let filter_end = label
+                            .find('(')
+                            .filter(|end| *end > 0)
+                            .unwrap_or(label.len());
+                        0..filter_end
                     });
 
                 return Some(CodeLabel::new(text, filter_range, runs));
