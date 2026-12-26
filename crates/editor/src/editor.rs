@@ -3965,8 +3965,17 @@ impl Editor {
         snapshot: &EditorSnapshot,
         cx: &App,
     ) -> HashSet<DisplayRow> {
-        self.runnables
-            .all_runnables()
+        let mut scanned_buffers = HashSet::default();
+        snapshot
+            .buffer_snapshot()
+            .range_to_buffer_ranges(range.start..range.end)
+            .into_iter()
+            .flat_map(|(buffer, buffer_range, _)| {
+                let rows = buffer.offset_to_point(buffer_range.start.0).row
+                    ..=buffer.offset_to_point(buffer_range.end.0).row;
+                self.runnables
+                    .runnables_in_rows(buffer, rows, &mut scanned_buffers)
+            })
             .filter_map(|tasks| {
                 let multibuffer_point = tasks.offset.to_point(&snapshot.buffer_snapshot());
                 if multibuffer_point < range.start || multibuffer_point > range.end {
@@ -10715,8 +10724,13 @@ impl Editor {
         let font_id = window.text_system().resolve_font(&style.text.font());
         let font_size = style.text.font_size.to_pixels(window.rem_size());
         let line_height = style.text.line_height_in_pixels(window.rem_size());
-        let em_width = window.text_system().em_width(font_id, font_size).unwrap();
-        let em_advance = window.text_system().em_advance(font_id, font_size).unwrap();
+        let text_system = window.text_system();
+        let em_advance = text_system
+            .em_advance(font_id, font_size)
+            .unwrap_or_else(|_| text_system.em_layout_width(font_id, font_size));
+        let em_width = text_system
+            .em_width(font_id, font_size)
+            .unwrap_or(em_advance);
 
         CharacterDimensions {
             em_width,
@@ -11778,19 +11792,21 @@ impl EditorSnapshot {
         }
     }
 
-    /// Returns the line delta from `base` to `line` in the multibuffer, ignoring wrapped lines.
+    /// Returns the line delta from the caret to a display row, excluding folded buffers.
     ///
-    /// This is positive if `base` is before `line`.
+    /// This is positive if the caret is before the display row.
     fn relative_line_delta(
         &self,
         current_selection_head: DisplayRow,
         first_visible_row: DisplayRow,
         consider_wrapped_lines: bool,
     ) -> i64 {
+        let rows = current_selection_head.min(first_visible_row)
+            ..current_selection_head.max(first_visible_row);
         let current_selection_head = current_selection_head.as_display_point().to_point(self);
         let first_visible_row = first_visible_row.as_display_point().to_point(self);
 
-        if consider_wrapped_lines {
+        let delta = if consider_wrapped_lines {
             let wrap_snapshot = self.wrap_snapshot();
             let base_wrap_row = wrap_snapshot
                 .make_wrap_point(current_selection_head, Bias::Left)
@@ -11810,7 +11826,9 @@ impl EditorSnapshot {
                 .row();
 
             fold_row as i64 - base_fold_row as i64
-        }
+        };
+        let hidden_rows = self.folded_buffer_row_count(rows, consider_wrapped_lines);
+        delta - delta.signum() * i64::from(hidden_rows)
     }
 
     /// Returns the unsigned relative line number to display for each row in `rows`.
@@ -11827,9 +11845,10 @@ impl EditorSnapshot {
             .take(rows.len())
             .enumerate()
             .map(|(index, row_info)| (DisplayRow(rows.start.0 + index as u32), row_info))
-            .filter(|(_row, row_info)| {
+            .filter(|(row, row_info)| {
                 row_info.buffer_row.is_some()
                     || (count_wrapped_lines && row_info.wrapped_buffer_row.is_some())
+                    || (*row == current_selection_head && self.is_folded_buffer_header(*row))
             })
             .peekable();
 

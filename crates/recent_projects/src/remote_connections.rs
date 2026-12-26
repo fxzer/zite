@@ -7,11 +7,14 @@ use anyhow::{Context as _, Result};
 use askpass::EncryptedPassword;
 use editor::Editor;
 use futures::{FutureExt as _, channel::oneshot, select};
-use gpui::{AppContext, AsyncApp, PromptButton, PromptLevel, SharedString, WindowHandle};
+use gpui::{AppContext, AsyncApp, Entity, PromptButton, PromptLevel, SharedString, WindowHandle};
 use i18n::t;
 
 use project::trusted_worktrees;
-use remote::{Interactive, RemoteConnection, RemoteConnectionOptions, SshConnectionOptions};
+use remote::{
+    ConnectionState, Interactive, RemoteClient, RemoteConnection, RemoteConnectionOptions,
+    SshConnectionOptions,
+};
 pub use settings::SshConnection;
 use settings::{ExtendingVec, RegisterSetting, Settings, WslConnection};
 use util::paths::PathWithPosition;
@@ -24,6 +27,21 @@ pub use remote_connection::{
     RemoteClientDelegate, RemoteConnectionModal, RemoteConnectionPrompt, SshConnectionHeader,
     connect,
 };
+
+async fn wait_while_reconnecting(remote_client: &Entity<RemoteClient>, cx: &mut AsyncApp) {
+    let (reconnect_ended_tx, reconnect_ended_rx) = oneshot::channel();
+    let mut reconnect_ended_tx = Some(reconnect_ended_tx);
+    let _subscription = cx.update(|cx| {
+        cx.observe(remote_client, move |remote_client, cx| {
+            if remote_client.read(cx).connection_state() != ConnectionState::Reconnecting
+                && let Some(reconnect_ended_tx) = reconnect_ended_tx.take()
+            {
+                reconnect_ended_tx.send(()).ok();
+            }
+        })
+    });
+    reconnect_ended_rx.await.ok();
+}
 
 #[derive(RegisterSetting)]
 pub struct RemoteSettings {
@@ -130,6 +148,24 @@ pub async fn open_remote_project(
     .await;
 
     if let Some((existing_window, existing_workspace)) = existing {
+        let reconnecting_client = cx.update(|cx| {
+            existing_workspace
+                .read(cx)
+                .project()
+                .read(cx)
+                .remote_client()
+                .filter(|client| {
+                    client.read(cx).connection_state() == ConnectionState::Reconnecting
+                })
+        });
+        if let Some(reconnecting_client) = reconnecting_client {
+            existing_window.update(cx, |multi_workspace, window, cx| {
+                window.activate_window();
+                multi_workspace.activate(existing_workspace.clone(), None, window, cx);
+            })?;
+            wait_while_reconnecting(&reconnecting_client, cx).await;
+        }
+
         let remote_connection = cx.update(|cx| {
             existing_workspace
                 .read(cx)

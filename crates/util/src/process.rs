@@ -65,6 +65,7 @@ impl Child {
             .stdin(stdin)
             .stdout(stdout)
             .stderr(stderr)
+            .kill_on_drop(true)
             .spawn()
             .with_context(|| {
                 format!(

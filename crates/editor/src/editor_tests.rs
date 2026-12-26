@@ -10610,6 +10610,57 @@ async fn test_cut_line_ends(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn test_cut_last_line(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+
+    let mut cx = EditorTestContext::new(cx).await;
+
+    // The buffer ends with a newline, so the cursor is on its final, empty line.
+    cx.set_state("one\ntwo\nˇ");
+    cx.update_editor(|editor, window, cx| editor.cut(&Cut, window, cx));
+    cx.assert_editor_state("one\ntwoˇ");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("\n".to_string())
+    );
+
+    // Only one trailing empty line is removed per cut.
+    cx.set_state("one\n\nˇ");
+    cx.update_editor(|editor, window, cx| editor.cut(&Cut, window, cx));
+    cx.assert_editor_state("one\nˇ");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("\n".to_string())
+    );
+
+    // A last line with only spaces is a whole line too: the preceding
+    // newline is removed, consistent with non-last whitespace lines.
+    cx.set_state("one\ntwo\n   ˇ");
+    cx.update_editor(|editor, window, cx| editor.cut(&Cut, window, cx));
+    cx.assert_editor_state("one\ntwoˇ");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("   \n".to_string())
+    );
+
+    // A last line with text is also a whole line: the preceding newline
+    // is removed, consistent with non-last lines.
+    cx.set_state("one\ntwo\nthreeˇ");
+    cx.update_editor(|editor, window, cx| editor.cut(&Cut, window, cx));
+    cx.assert_editor_state("one\ntwoˇ");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("three\n".to_string())
+    );
+
+    // A buffer containing only an empty line has no preceding newline to cut.
+    cx.set_state("ˇ");
+    cx.update_editor(|editor, window, cx| editor.cut(&Cut, window, cx));
+    cx.assert_editor_state("ˇ");
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), None);
+}
+
+#[gpui::test]
 async fn test_kill_ring_cut_accumulates_multi_line_kills(cx: &mut TestAppContext) {
     init_test(cx, |_| {});
 
@@ -24202,6 +24253,14 @@ async fn test_toggle_block_comment(cx: &mut TestAppContext) {
         .unindent(),
     );
 
+    // The space before the suffix is optional when removing a comment, also
+    // when the suffix directly follows a multi-byte character.
+    cx.set_state("<!-- <p>事件委托</p> -->\n<!-- 事件委托ˇ-->\n");
+    cx.update_editor(|editor, window, cx| {
+        editor.toggle_comments(&ToggleComments::default(), window, cx)
+    });
+    cx.assert_editor_state("<!-- <p>事件委托</p> -->\n事件委托ˇ\n");
+
     // Toggle comments when different languages are active for different
     // selections.
     cx.set_state(
@@ -24226,6 +24285,31 @@ async fn test_toggle_block_comment(cx: &mut TestAppContext) {
         "#
         .unindent(),
     );
+}
+
+#[gpui::test]
+async fn test_toggle_block_comment_after_multibyte_char(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+
+    let mut cx = EditorTestContext::new(cx).await;
+
+    let markdown_language = markdown_lang();
+    cx.language_registry().add(markdown_language.clone());
+    cx.update_buffer(|buffer, cx| {
+        buffer.set_language(Some(markdown_language), cx);
+    });
+
+    // The comment suffix directly follows a three-byte character, so the
+    // column one byte before the suffix is inside of that character.
+    cx.set_state("Event Delegations => 事件委托ˇ\n");
+    cx.update_editor(|editor, window, cx| {
+        editor.toggle_comments(&ToggleComments::default(), window, cx)
+    });
+    cx.assert_editor_state("<!--Event Delegations => 事件委托ˇ-->\n");
+    cx.update_editor(|editor, window, cx| {
+        editor.toggle_comments(&ToggleComments::default(), window, cx)
+    });
+    cx.assert_editor_state("Event Delegations => 事件委托ˇ\n");
 }
 
 #[gpui::test]
@@ -32591,6 +32675,67 @@ async fn test_find_enclosing_node_with_task(cx: &mut TestAppContext) {
         });
         let (_, row, _) = editor.find_enclosing_node_task(cx).unwrap();
         assert_eq!(row, 8, "Should find task when cursor is on function name");
+    });
+}
+
+#[gpui::test]
+fn test_run_indicators_after_edit_before_runnables_refresh(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let buffer = cx.new(|cx| Buffer::local("a\n".repeat(20), cx));
+    let multi_buffer = cx.new(|cx| MultiBuffer::singleton(buffer.clone(), cx));
+    let editor = cx.add_window(|window, cx| build_editor(multi_buffer, window, cx));
+
+    _ = editor.update(cx, |editor, window, cx| {
+        let buffer_id = buffer.read(cx).remote_id();
+        let runnable = |offset| RunnableTasks {
+            templates: Vec::new(),
+            offset,
+            column: 0,
+            extra_variables: HashMap::default(),
+            context_range: BufferOffset(0)..BufferOffset(0),
+        };
+
+        // A refresh can store rows computed before an edit.
+        let old_snapshot = editor.buffer().read(cx).snapshot(cx);
+        buffer.update(cx, |buffer, cx| {
+            buffer.edit([(0..0, "\n".repeat(10))], None, cx)
+        });
+        for row in [2, 4] {
+            let anchor = old_snapshot.anchor_before(Point::new(row, 0));
+            editor.insert_runnables(&old_snapshot, (buffer_id, row), runnable(anchor), cx);
+        }
+
+        let snapshot = editor.snapshot(window, cx);
+        let rows =
+            editor.active_run_indicators(Point::new(10, 0)..Point::new(15, 0), &snapshot, cx);
+        assert_eq!(rows, HashSet::from_iter([DisplayRow(12), DisplayRow(14)]));
+
+        // A refresh of the edited buffer replaces those rows. Rows are looked up by row: row 16
+        // is skipped, though its anchor is in the range.
+        let new_snapshot = editor.buffer().read(cx).snapshot(cx);
+        for (row, anchor_row) in [(13, 13), (15, 15), (16, 14)] {
+            let anchor = new_snapshot.anchor_before(Point::new(anchor_row, 0));
+            editor.insert_runnables(&new_snapshot, (buffer_id, row), runnable(anchor), cx);
+        }
+        assert!(editor.runnables.runnables((buffer_id, 2)).is_none());
+        let rows =
+            editor.active_run_indicators(Point::new(13, 0)..Point::new(15, 0), &snapshot, cx);
+        assert_eq!(rows, HashSet::from_iter([DisplayRow(13), DisplayRow(15)]));
+
+        // An undone edit changes the version but not the text: a refresh keeps the rows.
+        buffer.update(cx, |buffer, cx| {
+            buffer.edit([(0..0, "a")], None, cx);
+            buffer.undo(cx);
+        });
+        let new_snapshot = editor.buffer().read(cx).snapshot(cx);
+        let anchor = new_snapshot.anchor_before(Point::new(16, 0));
+        editor.insert_runnables(&new_snapshot, (buffer_id, 16), runnable(anchor), cx);
+        let version = buffer.read(cx).version();
+        assert!(editor.runnables.has_cached(buffer_id, &version));
+        let snapshot = editor.snapshot(window, cx);
+        let rows =
+            editor.active_run_indicators(Point::new(13, 0)..Point::new(15, 0), &snapshot, cx);
+        assert_eq!(rows, HashSet::from_iter([DisplayRow(13), DisplayRow(15)]));
     });
 }
 
@@ -44242,7 +44387,7 @@ async fn test_custom_fallback_highlights(cx: &mut TestAppContext) {
     for (test_case, expected) in test_cases {
         let custom_rust_lang = Arc::into_inner(rust_lang())
             .unwrap()
-            .with_highlights_query(format! {r#"(type_identifier) {test_case}"#}.as_str())
+            .with_highlights_query(format! {r#"(type_identifier) {test_case}"#})
             .unwrap();
         let theme = setup_syntax_highlighting(Arc::new(custom_rust_lang), &mut cx);
         let expected = expected.map_or_else(Vec::new, |expected_color| {
